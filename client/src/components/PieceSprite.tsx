@@ -3,52 +3,51 @@ import { motion } from 'framer-motion';
 
 interface PieceSpriteProps {
   uid: string;
+  dragGen: number;
+  justDropped?: boolean;
   color: 'w' | 'b';
   type: string; // 'p' | 'r' | 'n' | 'b' | 'q' | 'k'
   isSelected?: boolean;
-  isDragging?: boolean;
-  dragOffset?: { x: number; y: number };
+  isHiddenDuringDrag?: boolean;
 }
 
 export const PieceSprite: React.FC<PieceSpriteProps> = ({
   uid,
+  dragGen,
+  justDropped = false,
   color,
   type,
   isSelected = false,
-  isDragging = false,
-  dragOffset = { x: 0, y: 0 },
+  isHiddenDuringDrag = false,
 }) => {
   const spriteCode = `${color}${type.toUpperCase()}`;
-  const elevated = isSelected || isDragging;
 
   return (
     <motion.div
-      layoutId={`board-piece-${uid}`}
-      layout={!isDragging}
+      layoutId={`board-piece-${uid}-g${dragGen}`}
       transition={{
         layout: {
           type: 'spring',
-          stiffness: 520,
-          damping: 32,
-          mass: 0.68,
+          stiffness: 540,
+          damping: 34,
+          mass: 0.65,
         },
       }}
-      className="pointer-events-none absolute inset-x-0 bottom-[6%] flex flex-col items-center justify-end select-none"
+      className={`pointer-events-none absolute inset-x-0 bottom-[6%] flex flex-col items-center justify-end select-none ${
+        isHiddenDuringDrag ? 'opacity-0' : 'opacity-100'
+      }`}
       style={{
         height: '138%',
-        transform: isDragging
-          ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)`
-          : undefined,
       }}
     >
       {/* Elliptical ground shadow projected onto the square floor */}
       <motion.div
         initial={false}
         animate={{
-          scaleX: elevated ? 0.82 : 1,
-          scaleY: elevated ? 0.78 : 1,
-          opacity: elevated ? 0.34 : 0.48,
-          y: elevated ? 3 : 0,
+          scaleX: isSelected ? 0.82 : 1,
+          scaleY: isSelected ? 0.78 : 1,
+          opacity: isSelected ? 0.34 : 0.48,
+          y: isSelected ? 3 : 0,
         }}
         transition={{ duration: 0.14 }}
         className="absolute bottom-[3%] h-[16%] w-[64%] rounded-full bg-black/80 blur-[1.5px]"
@@ -59,16 +58,14 @@ export const PieceSprite: React.FC<PieceSpriteProps> = ({
         src={`/sprites/${spriteCode}.svg`}
         alt={spriteCode}
         draggable={false}
-        initial={false}
+        initial={justDropped ? { y: -7, scale: 1.05 } : false}
         animate={{
-          y: isDragging ? -10 : isSelected ? -6 : [2, -2, 0],
-          scale: isDragging ? 1.08 : isSelected ? 1.05 : 1,
+          y: isSelected ? -6 : 0,
+          scale: isSelected ? 1.05 : 1,
         }}
         transition={{
-          y: isSelected || isDragging
-            ? { type: 'spring', stiffness: 460, damping: 24 }
-            : { duration: 0.19, ease: 'easeOut' },
-          scale: { type: 'spring', stiffness: 460, damping: 24 },
+          y: { type: 'spring', stiffness: 500, damping: 26 },
+          scale: { type: 'spring', stiffness: 500, damping: 26 },
         }}
         className="pixelated relative z-10 h-full w-auto max-w-none object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]"
       />

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Chess, Square } from 'chess.js';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PieceSprite } from './PieceSprite';
@@ -22,6 +23,8 @@ interface Board25DProps {
 
 interface TrackedPiece {
   uid: string;
+  dragGen: number;
+  justDropped: boolean;
   color: 'w' | 'b';
   type: string;
 }
@@ -32,19 +35,29 @@ interface LegalTarget {
   isPromotion: boolean;
 }
 
-interface DragSession {
-  square: string;
+interface ActiveDragSession {
+  pointerId: number;
+  originSquare: string;
+  piece: TrackedPiece;
   startX: number;
   startY: number;
-  dx: number;
-  dy: number;
-  active: boolean;
-  hoveredSquare: string | null;
+  sqWidth: number;
+  sqHeight: number;
+  isDragging: boolean;
   wasAlreadySelected: boolean;
+  legalMap: Map<string, LegalTarget>;
+}
+
+interface FloatingDragVisual {
+  originSquare: string;
+  spriteCode: string;
+  sqWidth: number;
+  sqHeight: number;
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+const DRAG_THRESHOLD_PX = 2;
 
 const PARTICLE_VECTORS = [
   { x: -24, y: -20, color: '#fff3c4' },
@@ -56,6 +69,27 @@ const PARTICLE_VECTORS = [
   { x: -16, y: 22, color: '#c4a87e' },
   { x: 18, y: 24, color: '#fff3c4' },
 ];
+
+function computeLegalMapForSquare(chess: Chess, square: string): Map<string, LegalTarget> {
+  const map = new Map<string, LegalTarget>();
+  try {
+    const moves = chess.moves({
+      square: square as Square,
+      verbose: true,
+    });
+    for (const m of moves) {
+      const existing = map.get(m.to);
+      map.set(m.to, {
+        to: m.to,
+        isCapture: Boolean(m.captured) || m.flags.includes('e'),
+        isPromotion: Boolean(m.promotion) || existing?.isPromotion || false,
+      });
+    }
+  } catch {
+    // ignore invalid square
+  }
+  return map;
+}
 
 export const Board25D: React.FC<Board25DProps> = ({
   fen,
@@ -70,16 +104,24 @@ export const Board25D: React.FC<Board25DProps> = ({
   onMove,
 }) => {
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const floatingElRef = useRef<HTMLDivElement | null>(null);
+  const dragSessionRef = useRef<ActiveDragSession | null>(null);
+  const latestPointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const hoverSquareRef = useRef<string | null>(null);
+  const droppedUidsRef = useRef<Set<string>>(new Set());
+
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
-  const [drag, setDrag] = useState<DragSession | null>(null);
+  const [dragVisual, setDragVisual] = useState<FloatingDragVisual | null>(null);
+  const [dragHoverSquare, setDragHoverSquare] = useState<string | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: string;
     to: string;
+    pieceUid?: string;
   } | null>(null);
   const [shaking, setShaking] = useState(false);
   const [activeParticle, setActiveParticle] = useState<ImpactEffect | null>(null);
 
-  // Stable UID tracker across moves so Framer Motion layoutId glides pieces smoothly
+  // Stable UID tracker across moves so Framer Motion layoutId glides click/opponent moves smoothly
   const uidCounterRef = useRef<number>(1);
   const prevPiecesRef = useRef<Map<string, TrackedPiece>>(new Map());
 
@@ -88,6 +130,16 @@ export const Board25D: React.FC<Board25DProps> = ({
     !isViewingPast &&
     (role === 'w' || role === 'b') &&
     role === turn;
+
+  const cancelActiveDrag = useCallback(() => {
+    dragSessionRef.current = null;
+    hoverSquareRef.current = null;
+    setDragVisual(null);
+    setDragHoverSquare(null);
+    if (typeof document !== 'undefined') {
+      document.body.style.cursor = '';
+    }
+  }, []);
 
   // Trigger subtle 2-3px screen shake (120ms) and pixel dust burst on capture/check
   useEffect(() => {
@@ -104,11 +156,20 @@ export const Board25D: React.FC<Board25DProps> = ({
     };
   }, [impact]);
 
-  // Clear selection when turn/FEN/history view changes
+  // Clear selection & cancel any active drag when FEN/turn/history view changes
   useEffect(() => {
+    cancelActiveDrag();
     setSelectedSquare(null);
-    setDrag(null);
-  }, [fen, isViewingPast, orientation]);
+  }, [fen, isViewingPast, orientation, canInteract, cancelActiveDrag]);
+
+  // Cleanup body cursor on unmount
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.body.style.cursor = '';
+      }
+    };
+  }, []);
 
   // Parse Chess instance for current FEN
   const chess = useMemo(() => {
@@ -143,7 +204,7 @@ export const Board25D: React.FC<Board25DProps> = ({
     for (const [sq, piece] of currentRaw.entries()) {
       const prevPiece = prev.get(sq);
       if (prevPiece && prevPiece.color === piece.color && prevPiece.type === piece.type) {
-        next.set(sq, prevPiece);
+        next.set(sq, { ...prevPiece, justDropped: false });
         usedPrevSquares.add(sq);
       } else {
         unmatchedNewSquares.push(sq);
@@ -165,17 +226,29 @@ export const Board25D: React.FC<Board25DProps> = ({
         (d) => d.color === piece.color && d.type === piece.type
       );
       if (matchIdx === -1 && piece.type !== 'p' && piece.type !== 'k') {
-        // Promoted pawn inherits the pawn's UID so it slides smoothly to the 8th/1st rank
         matchIdx = departed.findIndex((d) => d.color === piece.color && d.type === 'p');
       }
 
       if (matchIdx !== -1) {
         const matched = departed.splice(matchIdx, 1)[0];
-        next.set(sq, { uid: matched.uid, color: piece.color, type: piece.type });
+        const wasDroppedByPointer = droppedUidsRef.current.has(matched.uid);
+        if (wasDroppedByPointer) {
+          droppedUidsRef.current.delete(matched.uid);
+        }
+        next.set(sq, {
+          uid: matched.uid,
+          // Bumping dragGen skips layoutId flight from origin when dropped directly onto target square
+          dragGen: wasDroppedByPointer ? matched.dragGen + 1 : matched.dragGen,
+          justDropped: wasDroppedByPointer,
+          color: piece.color,
+          type: piece.type,
+        });
       } else {
         uidCounterRef.current += 1;
         next.set(sq, {
           uid: `${piece.color}${piece.type}-${uidCounterRef.current}`,
+          dragGen: 0,
+          justDropped: false,
           color: piece.color,
           type: piece.type,
         });
@@ -198,28 +271,10 @@ export const Board25D: React.FC<Board25DProps> = ({
     return null;
   }, [inCheck, chess, piecesBySquare]);
 
-  // Compute legal destination targets for selected piece
+  // Legal targets for currently selected piece
   const legalTargets = useMemo(() => {
-    const map = new Map<string, LegalTarget>();
-    if (!selectedSquare || !canInteract) return map;
-
-    try {
-      const moves = chess.moves({
-        square: selectedSquare as Square,
-        verbose: true,
-      });
-      for (const m of moves) {
-        const existing = map.get(m.to);
-        map.set(m.to, {
-          to: m.to,
-          isCapture: Boolean(m.captured) || m.flags.includes('e'),
-          isPromotion: Boolean(m.promotion) || existing?.isPromotion || false,
-        });
-      }
-    } catch {
-      // ignore invalid square
-    }
-    return map;
+    if (!selectedSquare || !canInteract) return new Map<string, LegalTarget>();
+    return computeLegalMapForSquare(chess, selectedSquare);
   }, [chess, selectedSquare, canInteract]);
 
   const visualFiles = useMemo(
@@ -252,11 +307,14 @@ export const Board25D: React.FC<Board25DProps> = ({
   );
 
   const executeOrPromptMove = useCallback(
-    (from: string, to: string, target: LegalTarget) => {
+    (from: string, to: string, target: LegalTarget, droppedPieceUid?: string) => {
       if (target.isPromotion) {
-        setPendingPromotion({ from, to });
+        setPendingPromotion({ from, to, pieceUid: droppedPieceUid });
         setSelectedSquare(null);
         return;
+      }
+      if (droppedPieceUid) {
+        droppedUidsRef.current.add(droppedPieceUid);
       }
       onMove(from, to);
       setSelectedSquare(null);
@@ -264,54 +322,112 @@ export const Board25D: React.FC<Board25DProps> = ({
     [onMove]
   );
 
-  // Global pointer tracking during drag
+  // Keep latest callbacks in a ref so global window pointer listeners NEVER re-bind mid-drag
+  const handlersRef = useRef({
+    getSquareAtClientPoint,
+    executeOrPromptMove,
+    cancelActiveDrag,
+  });
+  handlersRef.current = {
+    getSquareAtClientPoint,
+    executeOrPromptMove,
+    cancelActiveDrag,
+  };
+
+  // Persistent window pointer tracking: updates floating piece DOM transform at native 120fps
   useEffect(() => {
-    if (!drag) return;
-
     const handlePointerMove = (e: PointerEvent) => {
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      const active = drag.active || Math.hypot(dx, dy) > 5;
-      const hoveredSquare = active ? getSquareAtClientPoint(e.clientX, e.clientY) : null;
+      const session = dragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
 
-      setDrag((prev) =>
-        prev
-          ? {
-              ...prev,
-              dx,
-              dy,
-              active,
-              hoveredSquare,
-            }
-          : null
-      );
+      // Safety guard: if left mouse button was released outside viewport, end drag cleanly
+      if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+        handlersRef.current.cancelActiveDrag();
+        return;
+      }
+
+      latestPointerPosRef.current = { x: e.clientX, y: e.clientY };
+
+      const dx = e.clientX - session.startX;
+      const dy = e.clientY - session.startY;
+
+      if (!session.isDragging) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        session.isDragging = true;
+        document.body.style.cursor = 'grabbing';
+        setDragVisual({
+          originSquare: session.originSquare,
+          spriteCode: `${session.piece.color}${session.piece.type.toUpperCase()}`,
+          sqWidth: session.sqWidth,
+          sqHeight: session.sqHeight,
+        });
+      }
+
+      // Direct GPU transform update — 0ms latency, zero React re-renders per pixel
+      if (floatingElRef.current) {
+        floatingElRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+      }
+
+      const hovered = handlersRef.current.getSquareAtClientPoint(e.clientX, e.clientY);
+      if (hovered !== hoverSquareRef.current) {
+        hoverSquareRef.current = hovered;
+        setDragHoverSquare(hovered);
+      }
     };
 
     const handlePointerUp = (e: PointerEvent) => {
-      if (drag.active) {
-        const dropSquare = getSquareAtClientPoint(e.clientX, e.clientY);
-        if (dropSquare && dropSquare !== drag.square) {
-          const target = legalTargets.get(dropSquare);
+      const session = dragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+
+      const wasDragging = session.isDragging;
+      const originSquare = session.originSquare;
+      const wasAlreadySelected = session.wasAlreadySelected;
+      const legalMap = session.legalMap;
+      const pieceUid = session.piece.uid;
+
+      handlersRef.current.cancelActiveDrag();
+
+      if (wasDragging) {
+        const dropSquare = handlersRef.current.getSquareAtClientPoint(e.clientX, e.clientY);
+        if (dropSquare && dropSquare !== originSquare) {
+          const target = legalMap.get(dropSquare);
           if (target) {
-            executeOrPromptMove(drag.square, dropSquare, target);
+            handlersRef.current.executeOrPromptMove(
+              originSquare,
+              dropSquare,
+              target,
+              pieceUid
+            );
+            return;
           }
         }
-      } else if (drag.wasAlreadySelected) {
+        // Released on origin or invalid square: piece snaps back to originSquare and remains selected
+      } else if (wasAlreadySelected) {
+        // Second stationary click on an already-selected piece toggles selection off
         setSelectedSquare(null);
       }
-      setDrag(null);
     };
 
-    window.addEventListener('pointermove', handlePointerMove);
+    const handlePointerCancel = () => {
+      if (dragSessionRef.current) {
+        handlersRef.current.cancelActiveDrag();
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    window.addEventListener('blur', handlePointerCancel);
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      window.removeEventListener('blur', handlePointerCancel);
     };
-  }, [drag, getSquareAtClientPoint, legalTargets, executeOrPromptMove]);
+  }, []);
 
   const handleSquarePointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -319,40 +435,42 @@ export const Board25D: React.FC<Board25DProps> = ({
   ) => {
     if (e.button !== 0 || !canInteract) return;
 
+    const piece = piecesBySquare.get(square);
+
+    // If user clicks a legal destination square (including enemy capture square) for the currently selected piece
     const target = legalTargets.get(square);
-    if (selectedSquare && target) {
-      // Clicking a legal destination square executes the move immediately
+    if (selectedSquare && target && (!piece || piece.color !== role)) {
+      e.preventDefault();
       executeOrPromptMove(selectedSquare, square, target);
       return;
     }
 
-    const piece = piecesBySquare.get(square);
     if (piece && piece.color === role) {
-      if (selectedSquare === square) {
-        setDrag({
-          square,
-          startX: e.clientX,
-          startY: e.clientY,
-          dx: 0,
-          dy: 0,
-          active: false,
-          hoveredSquare: square,
-          wasAlreadySelected: true,
-        });
-      } else {
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const wasAlreadySelected = selectedSquare === square;
+
+      if (!wasAlreadySelected) {
         soundManager.play('select');
         setSelectedSquare(square);
-        setDrag({
-          square,
-          startX: e.clientX,
-          startY: e.clientY,
-          dx: 0,
-          dy: 0,
-          active: false,
-          hoveredSquare: square,
-          wasAlreadySelected: false,
-        });
       }
+
+      const legalMap = computeLegalMapForSquare(chess, square);
+      latestPointerPosRef.current = { x: e.clientX, y: e.clientY };
+
+      dragSessionRef.current = {
+        pointerId: e.pointerId,
+        originSquare: square,
+        piece,
+        startX: e.clientX,
+        startY: e.clientY,
+        sqWidth: rect.width,
+        sqHeight: rect.height,
+        isDragging: false,
+        wasAlreadySelected,
+        legalMap,
+      };
+      hoverSquareRef.current = square;
     } else {
       setSelectedSquare(null);
     }
@@ -390,6 +508,12 @@ export const Board25D: React.FC<Board25DProps> = ({
           {/* 8x8 2.5D Grid: overflow-visible allows tall sprites to tower above their square */}
           <div
             ref={gridRef}
+            onContextMenu={(e) => {
+              if (dragSessionRef.current) {
+                e.preventDefault();
+                cancelActiveDrag();
+              }
+            }}
             className="relative grid grid-cols-8 overflow-visible"
           >
             {visualRanks.map((rank, visualRow) =>
@@ -401,21 +525,19 @@ export const Board25D: React.FC<Board25DProps> = ({
 
                 const piece = piecesBySquare.get(square);
                 const isSelected = selectedSquare === square;
-                const isDraggingThis =
-                  drag?.square === square && drag.active;
+                const isDraggingFromHere = dragVisual?.originSquare === square;
                 const legalTarget = legalTargets.get(square);
                 const isLastMove =
                   lastMove?.from === square || lastMove?.to === square;
                 const isKingInCheck = checkedKingSquare === square;
-                const isDragHover =
-                  drag?.active &&
-                  drag.hoveredSquare === square &&
-                  Boolean(legalTarget);
+                const isHoveredDuringDrag =
+                  dragVisual !== null && dragHoverSquare === square;
+                const isLegalDragHover =
+                  isHoveredDuringDrag && Boolean(legalTarget);
 
                 // Dynamic z-index by visual row (top=10 -> bottom=24) so front rows overlap pieces behind them
                 let squareZ = 10 + visualRow * 2;
-                if (isSelected) squareZ = 70;
-                if (isDraggingThis) squareZ = 120;
+                if (isSelected && !isDraggingFromHere) squareZ = 70;
                 if (activeParticle?.square === square) squareZ = Math.max(squareZ, 90);
 
                 return (
@@ -431,9 +553,13 @@ export const Board25D: React.FC<Board25DProps> = ({
                       touchAction: canInteract ? 'none' : 'auto',
                     }}
                     className={`pixelated relative aspect-[1/0.92] w-full overflow-visible ${
-                      canInteract && (legalTarget || (piece && piece.color === role))
-                        ? 'cursor-pointer'
-                        : 'cursor-default'
+                      dragVisual
+                        ? 'cursor-grabbing'
+                        : canInteract && piece && piece.color === role
+                          ? 'cursor-grab'
+                          : canInteract && legalTarget
+                            ? 'cursor-pointer'
+                            : 'cursor-default'
                     }`}
                   >
                     {/* Last move warm translucent highlight */}
@@ -441,14 +567,19 @@ export const Board25D: React.FC<Board25DProps> = ({
                       <div className="pointer-events-none absolute inset-0 bg-[#e8b23c]/35 ring-1 ring-inset ring-[#f5c542]/45" />
                     )}
 
-                    {/* Selected square tint */}
+                    {/* Selected / origin square tint */}
                     {isSelected && (
                       <div className="pointer-events-none absolute inset-0 bg-[#ffd56b]/35 ring-2 ring-inset ring-[#fff0b8]/80" />
                     )}
 
-                    {/* Drag hover target glow */}
-                    {isDragHover && (
-                      <div className="pointer-events-none absolute inset-0 bg-[#ffe082]/40 ring-2 ring-inset ring-[#fff8dc]" />
+                    {/* Subtle cursor tracking outline on any hovered square while dragging */}
+                    {isHoveredDuringDrag && !isLegalDragHover && (
+                      <div className="pointer-events-none absolute inset-0 bg-white/10 ring-2 ring-inset ring-white/35" />
+                    )}
+
+                    {/* Vivid target highlight when hovering over a legal destination square */}
+                    {isLegalDragHover && (
+                      <div className="pointer-events-none absolute inset-0 bg-[#ffe082]/45 ring-[3px] ring-inset ring-[#fff9db]" />
                     )}
 
                     {/* King in check pulsing crimson glow */}
@@ -468,15 +599,21 @@ export const Board25D: React.FC<Board25DProps> = ({
                       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                         <div
                           className={`h-[24%] w-[24%] rotate-45 transition-transform duration-100 ${
-                            isDragHover ? 'scale-125 bg-[#18141c]/70' : 'bg-[#18141c]/42'
-                          } shadow-[0_0_0_2px_rgba(255,255,255,0.22)]`}
+                            isLegalDragHover
+                              ? 'scale-125 bg-[#18141c]/75'
+                              : 'bg-[#18141c]/42'
+                          } shadow-[0_0_0_2px_rgba(255,255,255,0.24)]`}
                         />
                       </div>
                     )}
 
                     {/* Legal move indicator: Capture square -> highlighted pixel corners around enemy */}
                     {legalTarget && legalTarget.isCapture && (
-                      <div className="pointer-events-none absolute inset-0 bg-[#d9383a]/20">
+                      <div
+                        className={`pointer-events-none absolute inset-0 transition-colors ${
+                          isLegalDragHover ? 'bg-[#e03131]/35' : 'bg-[#d9383a]/20'
+                        }`}
+                      >
                         <span className="absolute left-[6%] top-[6%] h-[22%] w-[22%] border-l-[3px] border-t-[3px] border-[#e03131]" />
                         <span className="absolute right-[6%] top-[6%] h-[22%] w-[22%] border-r-[3px] border-t-[3px] border-[#e03131]" />
                         <span className="absolute bottom-[6%] left-[6%] h-[22%] w-[22%] border-b-[3px] border-l-[3px] border-[#e03131]" />
@@ -508,15 +645,12 @@ export const Board25D: React.FC<Board25DProps> = ({
                     {piece && (
                       <PieceSprite
                         uid={piece.uid}
+                        dragGen={piece.dragGen}
+                        justDropped={piece.justDropped}
                         color={piece.color}
                         type={piece.type}
-                        isSelected={isSelected}
-                        isDragging={Boolean(isDraggingThis)}
-                        dragOffset={
-                          isDraggingThis && drag
-                            ? { x: drag.dx, y: drag.dy }
-                            : { x: 0, y: 0 }
-                        }
+                        isSelected={isSelected && !isDraggingFromHere}
+                        isHiddenDuringDrag={isDraggingFromHere}
                       />
                     )}
 
@@ -556,12 +690,52 @@ export const Board25D: React.FC<Board25DProps> = ({
         </div>
       </motion.div>
 
+      {/* Body-level Viewport Portal for 1:1 120fps Cursor-Locked Piece Dragging */}
+      {dragVisual &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={floatingElRef}
+            className="pointer-events-none fixed left-0 top-0 z-[9999] select-none will-change-transform"
+            style={{
+              transform: `translate3d(${latestPointerPosRef.current.x}px, ${latestPointerPosRef.current.y}px, 0)`,
+            }}
+          >
+            {/* Separated elliptical ground shadow right under the cursor on the board floor */}
+            <div
+              className="absolute -translate-x-1/2 rounded-full bg-black/55 blur-[2.5px]"
+              style={{
+                width: `${dragVisual.sqWidth * 0.56}px`,
+                height: `${dragVisual.sqHeight * 0.17}px`,
+                top: `${dragVisual.sqHeight * 0.14}px`,
+              }}
+            />
+
+            {/* Elevated 2.5D Piece Sprite centered directly on the cursor tip */}
+            <img
+              src={`/sprites/${dragVisual.spriteCode}.svg`}
+              alt={dragVisual.spriteCode}
+              draggable={false}
+              className="pixelated absolute -translate-x-1/2 max-w-none object-contain drop-shadow-[0_10px_10px_rgba(0,0,0,0.55)]"
+              style={{
+                height: `${dragVisual.sqHeight * 1.48}px`,
+                width: 'auto',
+                top: `${-dragVisual.sqHeight * 1.18}px`,
+              }}
+            />
+          </div>,
+          document.body
+        )}
+
       {/* Visual Pawn Promotion Modal */}
       <PromotionModal
         isOpen={pendingPromotion !== null}
         color={role === 'b' ? 'b' : 'w'}
         onSelect={(promotionPiece) => {
           if (pendingPromotion) {
+            if (pendingPromotion.pieceUid) {
+              droppedUidsRef.current.add(pendingPromotion.pieceUid);
+            }
             onMove(pendingPromotion.from, pendingPromotion.to, promotionPiece);
           }
           setPendingPromotion(null);
