@@ -1,0 +1,15 @@
+{
+  "name": "chessinom",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chessinom — Real-time multiplayer chess with Hi-Bit Pixel Art 2.5D aesthetics",
+  "scripts": {
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "dev": "concurrently -n SERVER,CLIENT -c cyan,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client && npm run build --prefix server",
+    "start": "npm run start --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

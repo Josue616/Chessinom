@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100vh;
+    background-color: #18141c;
+    color: #f3ebd8;
+  }
+}
+
+/* Crisp Hi-Bit Pixel Art rendering rules */
+.pixelated {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Subtle dark slate table radial vignette */
+.table-surface {
+  background-color: #18141c;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(56, 45, 68, 0.42) 0%, rgba(24, 20, 28, 0.96) 72%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.012) 0px,
+      rgba(255, 255, 255, 0.012) 2px,
+      transparent 2px,
+      transparent 4px
+    );
+}
+
+/* Custom thin pixel scrollbar for SAN move history */
+.pixel-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.pixel-scroll::-webkit-scrollbar-track {
+  background: #141018;
+}
+
+.pixel-scroll::-webkit-scrollbar-thumb {
+  background: #3d3449;
+  border-radius: 0px;
+}
+
+.pixel-scroll::-webkit-scrollbar-thumb:hover {
+  background: #584b69;
+}
