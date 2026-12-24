@@ -60,6 +60,11 @@ interface FloatingDragVisual {
   sqHeight: number;
 }
 
+interface Point2D {
+  x: number;
+  y: number;
+}
+
 // Canonical fixed DOM order (a8 -> h1); never reversed on flip!
 const CANONICAL_FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const CANONICAL_RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
@@ -81,6 +86,50 @@ function squareToCoords(square: string): { col: number; row: number } {
     col: CANONICAL_FILES.indexOf(square[0]),
     row: CANONICAL_RANKS.indexOf(square[1]),
   };
+}
+
+/**
+ * Closed-form inverse 2D projective homography mapping screen viewport coordinates (x, y)
+ * onto canonical board unit coordinates (u, v) in [0, 1]^2 given the 4 projected corners
+ * of the 3D-tilted & rotated chessboard plane (NW=a8, NE=h8, SE=h1, SW=a1).
+ * Immune to browser CSS-3D negative-Z occlusion and coplanar hit-test Z-fighting.
+ */
+function invertPerspectiveQuad(
+  x: number,
+  y: number,
+  p0: Point2D,
+  p1: Point2D,
+  p2: Point2D,
+  p3: Point2D
+): { u: number; v: number } | null {
+  const dx1 = p1.x - p2.x;
+  const dx2 = p3.x - p2.x;
+  const dy1 = p1.y - p2.y;
+  const dy2 = p3.y - p2.y;
+
+  const den = dx1 * dy2 - dx2 * dy1;
+  if (Math.abs(den) < 1e-7) return null;
+
+  const sx = p0.x - p1.x + p2.x - p3.x;
+  const sy = p0.y - p1.y + p2.y - p3.y;
+
+  const g = (sx * dy2 - dx2 * sy) / den;
+  const h = (dx1 * sy - sx * dy1) / den;
+
+  const a = p1.x - p0.x + g * p1.x;
+  const b = p3.x - p0.x + h * p3.x;
+  const c = p0.x;
+  const d = p1.y - p0.y + g * p1.y;
+  const e = p3.y - p0.y + h * p3.y;
+  const f = p0.y;
+
+  const W = (d * h - e * g) * x + (b * g - a * h) * y + (a * e - b * d);
+  if (Math.abs(W) < 1e-7) return null;
+
+  const u = ((e - f * h) * x + (c * h - b) * y + (b * f - c * e)) / W;
+  const v = ((f * g - d) * x + (a - c * g) * y + (c * d - a * f)) / W;
+
+  return { u, v };
 }
 
 function computeLegalMapForSquare(chess: Chess, square: string): Map<string, LegalTarget> {
@@ -119,14 +168,20 @@ export const Board25D: React.FC<Board25DProps> = ({
   boardSizeClassName = 'w-full max-w-[540px]',
   onMove,
 }) => {
-  const gridRef = useRef<HTMLDivElement | null>(null);
+  const cornerNWRef = useRef<HTMLSpanElement | null>(null);
+  const cornerNERef = useRef<HTMLSpanElement | null>(null);
+  const cornerSERef = useRef<HTMLSpanElement | null>(null);
+  const cornerSWRef = useRef<HTMLSpanElement | null>(null);
+  const pieceImgsRef = useRef<Map<string, HTMLImageElement>>(new Map());
+
   const floatingElRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<ActiveDragSession | null>(null);
-  const latestPointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const latestPointerPosRef = useRef<Point2D>({ x: 0, y: 0 });
   const hoverSquareRef = useRef<string | null>(null);
   const droppedUidsRef = useRef<Set<string>>(new Set());
 
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [hoveredSquare, setHoveredSquare] = useState<string | null>(null);
   const [dragVisual, setDragVisual] = useState<FloatingDragVisual | null>(null);
   const [dragHoverSquare, setDragHoverSquare] = useState<string | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{
@@ -153,6 +208,17 @@ export const Board25D: React.FC<Board25DProps> = ({
     (role === 'w' || role === 'b') &&
     role === turn;
 
+  const registerPieceImg = useCallback(
+    (sq: string, el: HTMLImageElement | null, prevEl?: HTMLImageElement | null) => {
+      if (el) {
+        pieceImgsRef.current.set(sq, el);
+      } else if (!prevEl || pieceImgsRef.current.get(sq) === prevEl) {
+        pieceImgsRef.current.delete(sq);
+      }
+    },
+    []
+  );
+
   const cancelActiveDrag = useCallback(() => {
     dragSessionRef.current = null;
     hoverSquareRef.current = null;
@@ -170,6 +236,7 @@ export const Board25D: React.FC<Board25DProps> = ({
 
     cancelActiveDrag();
     setSelectedSquare(null);
+    setHoveredSquare(null);
     setIsFlipping(true);
 
     scaleControls.start({
@@ -246,7 +313,6 @@ export const Board25D: React.FC<Board25DProps> = ({
     const usedPrevSquares = new Set<string>();
     const unmatchedNewSquares: string[] = [];
 
-    // 1. Keep stationary pieces without altering moveSeq
     for (const [sq, piece] of currentRaw.entries()) {
       const prevPiece = prev.get(sq);
       if (prevPiece && prevPiece.color === piece.color && prevPiece.type === piece.type) {
@@ -262,7 +328,6 @@ export const Board25D: React.FC<Board25DProps> = ({
       }
     }
 
-    // Collect pieces that left their previous squares
     const departed: TrackedPiece[] = [];
     for (const [sq, prevPiece] of prev.entries()) {
       if (!usedPrevSquares.has(sq)) {
@@ -270,7 +335,6 @@ export const Board25D: React.FC<Board25DProps> = ({
       }
     }
 
-    // 2. Match moved pieces and compute canonical 3D slide delta
     for (const sq of unmatchedNewSquares) {
       const piece = currentRaw.get(sq)!;
       let matchIdx = departed.findIndex(
@@ -340,20 +404,109 @@ export const Board25D: React.FC<Board25DProps> = ({
   }, [chess, selectedSquare, canInteract]);
 
   /**
-   * True 3D perspective & 180-rotation aware hit-testing using the browser's native
-   * inverse-projection raycast (`elementsFromPoint`), eliminating any trapezoid or
-   * inverted-axis drift when tilted or rotated 180 degrees.
+   * Maps (clientX, clientY) directly onto the 3D-projected 8x8 board floor using exact
+   * 4-corner projective homography, plus measures average projected square size.
    */
-  const getSquareAtClientPoint = useCallback((clientX: number, clientY: number): string | null => {
-    if (typeof document === 'undefined') return null;
-    const elements = document.elementsFromPoint(clientX, clientY);
-    for (const el of elements) {
-      if (el instanceof HTMLElement && el.dataset.square) {
-        return el.dataset.square;
+  const getFloorSquareAtPoint = useCallback(
+    (
+      clientX: number,
+      clientY: number
+    ): { square: string | null; sqSize: number } => {
+      const nw = cornerNWRef.current;
+      const ne = cornerNERef.current;
+      const se = cornerSERef.current;
+      const sw = cornerSWRef.current;
+      if (!nw || !ne || !se || !sw) {
+        return { square: null, sqSize: 52 };
       }
-    }
-    return null;
-  }, []);
+
+      const r0 = nw.getBoundingClientRect();
+      const r1 = ne.getBoundingClientRect();
+      const r2 = se.getBoundingClientRect();
+      const r3 = sw.getBoundingClientRect();
+
+      const p0 = { x: (r0.left + r0.right) * 0.5, y: (r0.top + r0.bottom) * 0.5 };
+      const p1 = { x: (r1.left + r1.right) * 0.5, y: (r1.top + r1.bottom) * 0.5 };
+      const p2 = { x: (r2.left + r2.right) * 0.5, y: (r2.top + r2.bottom) * 0.5 };
+      const p3 = { x: (r3.left + r3.right) * 0.5, y: (r3.top + r3.bottom) * 0.5 };
+
+      const topEdge = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const botEdge = Math.hypot(p2.x - p3.x, p2.y - p3.y);
+      const sqSize = Math.max(28, (topEdge + botEdge) / 16);
+
+      const uv = invertPerspectiveQuad(clientX, clientY, p0, p1, p2, p3);
+      if (!uv || uv.u < 0 || uv.u >= 1 || uv.v < 0 || uv.v >= 1) {
+        return { square: null, sqSize };
+      }
+
+      const col = Math.min(7, Math.max(0, Math.floor(uv.u * 8)));
+      const row = Math.min(7, Math.max(0, Math.floor(uv.v * 8)));
+      return {
+        square: `${CANONICAL_FILES[col]}${CANONICAL_RANKS[row]}`,
+        sqSize,
+      };
+    },
+    []
+  );
+
+  /**
+   * Resolves both the 3D floor tile AND the upright 2.5D standee silhouette of friendly
+   * playable pieces so hovering or clicking ANY part of your piece (base, torso, or crown)
+   * shows the grab hand immediately, while never blocking a glowing legal move target tile.
+   */
+  const resolveInteractiveSquare = useCallback(
+    (clientX: number, clientY: number): { square: string | null; sqSize: number } => {
+      const { square: floorSquare, sqSize } = getFloorSquareAtPoint(clientX, clientY);
+
+      if (!canInteract) {
+        return { square: floorSquare, sqSize };
+      }
+
+      // Priority 1: If a piece is already selected and the cursor points directly to one
+      // of its legal destination floor tiles, always prioritize that legal destination tile!
+      if (selectedSquare && floorSquare && legalTargets.has(floorSquare)) {
+        return { square: floorSquare, sqSize };
+      }
+
+      // Priority 2: Check if cursor points directly onto the visible 2.5D standee body/head
+      // of any friendly playable piece (sorted front-most first by screen bottom coordinate).
+      let bestFriendlySquare: string | null = null;
+      let bestBottomY = -Infinity;
+
+      for (const [sq, piece] of piecesBySquare.entries()) {
+        if (piece.color !== role) continue;
+        const imgEl = pieceImgsRef.current.get(sq);
+        if (!imgEl) continue;
+
+        const rect = imgEl.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+
+        // Tight central silhouette box matching the sculpted pixel sprite body
+        const left = rect.left + rect.width * 0.16;
+        const right = rect.right - rect.width * 0.16;
+        const top = rect.top + rect.height * 0.08;
+        const bottom = rect.bottom - rect.height * 0.02;
+
+        if (
+          clientX >= left &&
+          clientX <= right &&
+          clientY >= top &&
+          clientY <= bottom &&
+          rect.bottom > bestBottomY
+        ) {
+          bestBottomY = rect.bottom;
+          bestFriendlySquare = sq;
+        }
+      }
+
+      if (bestFriendlySquare) {
+        return { square: bestFriendlySquare, sqSize };
+      }
+
+      return { square: floorSquare, sqSize };
+    },
+    [canInteract, getFloorSquareAtPoint, legalTargets, piecesBySquare, role, selectedSquare]
+  );
 
   const executeOrPromptMove = useCallback(
     (from: string, to: string, target: LegalTarget, droppedPieceUid?: string) => {
@@ -372,17 +525,17 @@ export const Board25D: React.FC<Board25DProps> = ({
   );
 
   const handlersRef = useRef({
-    getSquareAtClientPoint,
+    getFloorSquareAtPoint,
     executeOrPromptMove,
     cancelActiveDrag,
   });
   handlersRef.current = {
-    getSquareAtClientPoint,
+    getFloorSquareAtPoint,
     executeOrPromptMove,
     cancelActiveDrag,
   };
 
-  // Native 120fps viewport-space pointer tracking (never inverted even when board is rotated 180deg)
+  // Native 120fps viewport-space pointer tracking during drag
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
       const session = dragSessionRef.current;
@@ -416,7 +569,10 @@ export const Board25D: React.FC<Board25DProps> = ({
         floatingElRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
       }
 
-      const hovered = handlersRef.current.getSquareAtClientPoint(e.clientX, e.clientY);
+      const { square: hovered } = handlersRef.current.getFloorSquareAtPoint(
+        e.clientX,
+        e.clientY
+      );
       if (hovered !== hoverSquareRef.current) {
         hoverSquareRef.current = hovered;
         setDragHoverSquare(hovered);
@@ -436,7 +592,10 @@ export const Board25D: React.FC<Board25DProps> = ({
       handlersRef.current.cancelActiveDrag();
 
       if (wasDragging) {
-        const dropSquare = handlersRef.current.getSquareAtClientPoint(e.clientX, e.clientY);
+        const { square: dropSquare } = handlersRef.current.getFloorSquareAtPoint(
+          e.clientX,
+          e.clientY
+        );
         if (dropSquare && dropSquare !== originSquare) {
           const target = legalMap.get(dropSquare);
           if (target) {
@@ -473,12 +632,31 @@ export const Board25D: React.FC<Board25DProps> = ({
     };
   }, []);
 
-  const handleSquarePointerDown = (
-    e: React.PointerEvent<HTMLDivElement>,
-    square: string
-  ) => {
+  // Unified flat 2D Hit-Surface handlers (100% immune to Chromium CSS-3D Z<0 & coplanar bugs)
+  const handleHitSurfacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragSessionRef.current?.isDragging) return;
+    const { square } = resolveInteractiveSquare(e.clientX, e.clientY);
+    if (square !== hoveredSquare) {
+      setHoveredSquare(square);
+    }
+  };
+
+  const handleHitSurfacePointerLeave = () => {
+    if (!dragSessionRef.current?.isDragging) {
+      setHoveredSquare(null);
+    }
+  };
+
+  const handleHitSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !canInteract) return;
 
+    const { square, sqSize } = resolveInteractiveSquare(e.clientX, e.clientY);
+    if (!square) {
+      setSelectedSquare(null);
+      return;
+    }
+
+    setHoveredSquare(square);
     const piece = piecesBySquare.get(square);
 
     const target = legalTargets.get(square);
@@ -490,7 +668,6 @@ export const Board25D: React.FC<Board25DProps> = ({
 
     if (piece && piece.color === role) {
       e.preventDefault();
-      const rect = e.currentTarget.getBoundingClientRect();
       const wasAlreadySelected = selectedSquare === square;
 
       if (!wasAlreadySelected) {
@@ -507,8 +684,8 @@ export const Board25D: React.FC<Board25DProps> = ({
         piece,
         startX: e.clientX,
         startY: e.clientY,
-        sqWidth: rect.width,
-        sqHeight: rect.height,
+        sqWidth: sqSize,
+        sqHeight: sqSize,
         isDragging: false,
         wasAlreadySelected,
         legalMap,
@@ -519,14 +696,46 @@ export const Board25D: React.FC<Board25DProps> = ({
     }
   };
 
+  // Compute exact cursor feedback ("la manito") on the flat hit-capture overlay
+  const activeCursorClass = useMemo(() => {
+    if (dragVisual) return 'cursor-grabbing';
+    if (!canInteract || !hoveredSquare) return 'cursor-default';
+
+    const hoveredPiece = piecesBySquare.get(hoveredSquare);
+    const isLegalDest =
+      selectedSquare !== null &&
+      legalTargets.has(hoveredSquare) &&
+      (!hoveredPiece || hoveredPiece.color !== role);
+
+    if (isLegalDest) return 'cursor-pointer';
+    if (hoveredPiece && hoveredPiece.color === role) return 'cursor-grab';
+    return 'cursor-default';
+  }, [canInteract, dragVisual, hoveredSquare, legalTargets, piecesBySquare, role, selectedSquare]);
+
   return (
     <div
       className={`preserve-3d relative flex flex-col items-center justify-center select-none ${boardSizeClassName}`}
-      style={{
-        pointerEvents: isFlipping ? 'none' : 'auto',
-      }}
     >
-      {/* Screen-shake wrapper (preserves 3D without overflow/filter/opacity) */}
+      {/* Flat 2D Viewport-Plane Hit-Capture Surface (covers board + overhanging rank-8 crowns) */}
+      <div
+        data-testid="board-hit-surface"
+        onPointerMove={handleHitSurfacePointerMove}
+        onPointerLeave={handleHitSurfacePointerLeave}
+        onPointerDown={handleHitSurfacePointerDown}
+        onContextMenu={(e) => {
+          if (dragSessionRef.current) {
+            e.preventDefault();
+            cancelActiveDrag();
+          }
+        }}
+        style={{
+          touchAction: 'none',
+          pointerEvents: isFlipping ? 'none' : 'auto',
+        }}
+        className={`absolute -bottom-5 -left-3 -right-3 -top-8 z-30 bg-transparent ${activeCursorClass}`}
+      />
+
+      {/* Entire 3D Scene below is pointer-events-none so 3D planes never interfere with hit-testing */}
       <motion.div
         animate={
           shaking
@@ -537,379 +746,400 @@ export const Board25D: React.FC<Board25DProps> = ({
             : { x: 0, y: 0 }
         }
         transition={{ duration: 0.12 }}
-        className="preserve-3d relative w-full"
+        className="preserve-3d pointer-events-none relative w-full"
       >
         {/* Subtle Flip Zoom Wrapper + Immediate 3D Perspective Stage */}
         <motion.div
           animate={scaleControls}
           style={{ perspective: '1150px' }}
-          className="preserve-3d relative w-full"
+          className="preserve-3d pointer-events-none relative w-full"
         >
-          {/* Dedicated Tabletop Perspective Tilt Plane (never overwritten by scale animation) */}
+          {/* Dedicated Tabletop Perspective Tilt Plane */}
           <div
             style={{
               transform: `rotateX(${tiltDeg}deg)`,
             }}
-            className="preserve-3d relative w-full"
+            className="preserve-3d pointer-events-none relative w-full"
           >
             {/* Physical Turntable 3D Wooden Slab: rotates 180deg in Z on flip */}
             <motion.div
-            initial={false}
-            animate={{ rotateZ: isFlipped ? 180 : 0 }}
-            transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
-            style={{ transformOrigin: '50% 50%' }}
-            className="preserve-3d relative w-full"
-          >
-            {/* Deep Ambient Shadow projected beneath the 3D slab onto the dark table */}
-            <div
-              className="pointer-events-none absolute -inset-3 rounded-[10px]"
-              style={{
-                transform: `translateZ(${-slabDepthPx - 10}px)`,
-                background:
-                  'radial-gradient(ellipse at 50% 52%, rgba(0, 0, 0, 0.9) 38%, rgba(0, 0, 0, 0.56) 72%, rgba(0, 0, 0, 0) 100%)',
-                filter: 'blur(11px)',
-              }}
-            />
-
-            {/* Solid bottom underside cap of the 3D wooden block */}
-            <div
-              className="pointer-events-none absolute inset-0 bg-[#180d07]"
-              style={{
-                transform: `translateZ(${-slabDepthPx}px)`,
-              }}
-            />
-
-            {/* 4 Physical 3D Side Faces of the Wooden Board Block */}
-            {/* 1. South Side Face (Front edge when White) */}
-            <div
-              className="pixelated pointer-events-none absolute inset-x-0 top-full"
-              style={{
-                height: `${slabDepthPx}px`,
-                transformOrigin: 'top center',
-                transform: 'rotateX(-90deg)',
-                backgroundImage:
-                  'linear-gradient(to bottom, rgba(84, 52, 32, 0.72), rgba(24, 13, 7, 0.92)), url(/sprites/wood-frame.svg)',
-                backgroundSize: '100% 100%, 64px 64px',
-                boxShadow:
-                  'inset 0 2px 0 rgba(255, 222, 173, 0.22), inset 0 -3px 0 #100804, inset 2px 0 0 #2b180d, inset -2px 0 0 #2b180d',
-              }}
-            />
-
-            {/* 2. North Side Face (Swings to Front edge when rotated 180deg for Black) */}
-            <div
-              className="pixelated pointer-events-none absolute inset-x-0 bottom-full"
-              style={{
-                height: `${slabDepthPx}px`,
-                transformOrigin: 'bottom center',
-                transform: 'rotateX(90deg)',
-                backgroundImage:
-                  'linear-gradient(to top, rgba(84, 52, 32, 0.72), rgba(24, 13, 7, 0.92)), url(/sprites/wood-frame.svg)',
-                backgroundSize: '100% 100%, 64px 64px',
-                boxShadow:
-                  'inset 0 -2px 0 rgba(255, 222, 173, 0.22), inset 0 3px 0 #100804, inset 2px 0 0 #2b180d, inset -2px 0 0 #2b180d',
-              }}
-            />
-
-            {/* 3. West Side Face (Left thickness wall) */}
-            <div
-              className="pixelated pointer-events-none absolute inset-y-0 right-full"
-              style={{
-                width: `${slabDepthPx}px`,
-                transformOrigin: 'right center',
-                transform: 'rotateY(-90deg)',
-                backgroundImage:
-                  'linear-gradient(to left, rgba(72, 44, 27, 0.78), rgba(20, 11, 6, 0.94)), url(/sprites/wood-frame.svg)',
-                backgroundSize: '100% 100%, 64px 64px',
-                boxShadow:
-                  'inset -2px 0 0 rgba(255, 214, 160, 0.16), inset 3px 0 0 #100804',
-              }}
-            />
-
-            {/* 4. East Side Face (Right thickness wall) */}
-            <div
-              className="pixelated pointer-events-none absolute inset-y-0 left-full"
-              style={{
-                width: `${slabDepthPx}px`,
-                transformOrigin: 'left center',
-                transform: 'rotateY(90deg)',
-                backgroundImage:
-                  'linear-gradient(to right, rgba(72, 44, 27, 0.78), rgba(20, 11, 6, 0.94)), url(/sprites/wood-frame.svg)',
-                backgroundSize: '100% 100%, 64px 64px',
-                boxShadow:
-                  'inset 2px 0 0 rgba(255, 214, 160, 0.16), inset -3px 0 0 #100804',
-              }}
-            />
-
-            {/* Top Wooden Frame Slab Surface (z = 0) */}
-            <div
-              className="preserve-3d pixelated relative w-full border-2 border-[#8b5e3e] p-[16px] sm:p-[20px]"
-              style={{
-                backgroundImage: 'url(/sprites/wood-frame.svg)',
-                backgroundSize: '64px 64px',
-                boxShadow:
-                  'inset 0 2px 0 rgba(255, 230, 190, 0.25), inset 0 -2px 0 rgba(26, 14, 8, 0.65)',
-              }}
+              initial={false}
+              animate={{ rotateZ: isFlipped ? 180 : 0 }}
+              transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
+              style={{ transformOrigin: '50% 50%' }}
+              className="preserve-3d pointer-events-none relative w-full"
             >
-              {/* Corner brass pixel rivets */}
-              <span className="pointer-events-none absolute left-1.5 top-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
-              <span className="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
-              <span className="pointer-events-none absolute bottom-1.5 left-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
-              <span className="pointer-events-none absolute bottom-1.5 right-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
+              {/* Deep Ambient Shadow projected beneath the 3D slab onto the dark table */}
+              <div
+                className="pointer-events-none absolute -inset-3 rounded-[10px]"
+                style={{
+                  transform: `translateZ(${-slabDepthPx - 10}px)`,
+                  background:
+                    'radial-gradient(ellipse at 50% 52%, rgba(0, 0, 0, 0.9) 38%, rgba(0, 0, 0, 0.56) 72%, rgba(0, 0, 0, 0) 100%)',
+                  filter: 'blur(11px)',
+                }}
+              />
 
-              {/* Frame Coordinates (a-h, 1-8) with synchronized -180deg counter-rotation */}
-              {/* Canonical Bottom (a-h, active front when White) */}
-              <div className="pointer-events-none absolute bottom-[2px] left-[19px] right-[19px] grid grid-cols-8 sm:left-[23px] sm:right-[23px]">
-                {CANONICAL_FILES.map((file) => (
-                  <motion.span
-                    key={`south-${file}`}
-                    initial={false}
-                    animate={{ rotateZ: isFlipped ? -180 : 0 }}
-                    transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
-                    className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
-                      !isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
-                    }`}
-                  >
-                    {file}
-                  </motion.span>
-                ))}
-              </div>
+              {/* Solid bottom underside cap of the 3D wooden block */}
+              <div
+                className="pointer-events-none absolute inset-0 bg-[#180d07]"
+                style={{
+                  transform: `translateZ(${-slabDepthPx}px)`,
+                }}
+              />
 
-              {/* Canonical Top (a-h, swings to bottom front as h-a when Black!) */}
-              <div className="pointer-events-none absolute left-[19px] right-[19px] top-[2px] grid grid-cols-8 sm:left-[23px] sm:right-[23px]">
-                {CANONICAL_FILES.map((file) => (
-                  <motion.span
-                    key={`north-${file}`}
-                    initial={false}
-                    animate={{ rotateZ: isFlipped ? -180 : 0 }}
-                    transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
-                    className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
-                      isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
-                    }`}
-                  >
-                    {file}
-                  </motion.span>
-                ))}
-              </div>
+              {/* 4 Physical 3D Side Faces of the Wooden Board Block */}
+              {/* 1. South Side Face */}
+              <div
+                className="pixelated pointer-events-none absolute inset-x-0 top-full"
+                style={{
+                  height: `${slabDepthPx}px`,
+                  transformOrigin: 'top center',
+                  transform: 'rotateX(-90deg)',
+                  backgroundImage:
+                    'linear-gradient(to bottom, rgba(84, 52, 32, 0.72), rgba(24, 13, 7, 0.92)), url(/sprites/wood-frame.svg)',
+                  backgroundSize: '100% 100%, 64px 64px',
+                  boxShadow:
+                    'inset 0 2px 0 rgba(255, 222, 173, 0.22), inset 0 -3px 0 #100804, inset 2px 0 0 #2b180d, inset -2px 0 0 #2b180d',
+                }}
+              />
 
-              {/* Canonical Left (8-1, active left when White) */}
-              <div className="pointer-events-none absolute bottom-[19px] left-[3px] top-[19px] grid grid-rows-8 items-center sm:bottom-[23px] sm:left-[4px] sm:top-[23px]">
-                {CANONICAL_RANKS.map((rank) => (
-                  <motion.span
-                    key={`west-${rank}`}
-                    initial={false}
-                    animate={{ rotateZ: isFlipped ? -180 : 0 }}
-                    transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
-                    className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
-                      !isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
-                    }`}
-                  >
-                    {rank}
-                  </motion.span>
-                ))}
-              </div>
+              {/* 2. North Side Face */}
+              <div
+                className="pixelated pointer-events-none absolute inset-x-0 bottom-full"
+                style={{
+                  height: `${slabDepthPx}px`,
+                  transformOrigin: 'bottom center',
+                  transform: 'rotateX(90deg)',
+                  backgroundImage:
+                    'linear-gradient(to top, rgba(84, 52, 32, 0.72), rgba(24, 13, 7, 0.92)), url(/sprites/wood-frame.svg)',
+                  backgroundSize: '100% 100%, 64px 64px',
+                  boxShadow:
+                    'inset 0 -2px 0 rgba(255, 222, 173, 0.22), inset 0 3px 0 #100804, inset 2px 0 0 #2b180d, inset -2px 0 0 #2b180d',
+                }}
+              />
 
-              {/* Canonical Right (8-1, swings to left side as 1-8 when Black!) */}
-              <div className="pointer-events-none absolute bottom-[19px] right-[3px] top-[19px] grid grid-rows-8 items-center sm:bottom-[23px] sm:right-[4px] sm:top-[23px]">
-                {CANONICAL_RANKS.map((rank) => (
-                  <motion.span
-                    key={`east-${rank}`}
-                    initial={false}
-                    animate={{ rotateZ: isFlipped ? -180 : 0 }}
-                    transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
-                    className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
-                      isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
-                    }`}
-                  >
-                    {rank}
-                  </motion.span>
-                ))}
-              </div>
+              {/* 3. West Side Face */}
+              <div
+                className="pixelated pointer-events-none absolute inset-y-0 right-full"
+                style={{
+                  width: `${slabDepthPx}px`,
+                  transformOrigin: 'right center',
+                  transform: 'rotateY(-90deg)',
+                  backgroundImage:
+                    'linear-gradient(to left, rgba(72, 44, 27, 0.78), rgba(20, 11, 6, 0.94)), url(/sprites/wood-frame.svg)',
+                  backgroundSize: '100% 100%, 64px 64px',
+                  boxShadow:
+                    'inset -2px 0 0 rgba(255, 214, 160, 0.16), inset 3px 0 0 #100804',
+                }}
+              />
 
-              {/* Recessed inner bezel around the 8x8 playing surface (preserve-3d, overflow-visible) */}
-              <div className="preserve-3d relative border-[3px] border-[#26150b] bg-[#26150b]">
-                {/* Fixed Canonical 8x8 Grid (a8..h1) */}
-                <div
-                  ref={gridRef}
-                  onContextMenu={(e) => {
-                    if (dragSessionRef.current) {
-                      e.preventDefault();
-                      cancelActiveDrag();
-                    }
-                  }}
-                  style={{ touchAction: 'none' }}
-                  className="preserve-3d relative grid grid-cols-8 overflow-visible"
-                >
-                  {CANONICAL_RANKS.map((rank, rowIdx) =>
-                    CANONICAL_FILES.map((file, colIdx) => {
-                      const square = `${file}${rank}`;
-                      const isLight = (colIdx + rowIdx) % 2 === 0;
+              {/* 4. East Side Face */}
+              <div
+                className="pixelated pointer-events-none absolute inset-y-0 left-full"
+                style={{
+                  width: `${slabDepthPx}px`,
+                  transformOrigin: 'left center',
+                  transform: 'rotateY(90deg)',
+                  backgroundImage:
+                    'linear-gradient(to right, rgba(72, 44, 27, 0.78), rgba(20, 11, 6, 0.94)), url(/sprites/wood-frame.svg)',
+                  backgroundSize: '100% 100%, 64px 64px',
+                  boxShadow:
+                    'inset 2px 0 0 rgba(255, 214, 160, 0.16), inset -3px 0 0 #100804',
+                }}
+              />
 
-                      const piece = piecesBySquare.get(square);
-                      const isSelected = selectedSquare === square;
-                      const isDraggingFromHere = dragVisual?.originSquare === square;
-                      const legalTarget = legalTargets.get(square);
-                      const isLastMove =
-                        lastMove?.from === square || lastMove?.to === square;
-                      const isKingInCheck = checkedKingSquare === square;
-                      const isHoveredDuringDrag =
-                        dragVisual !== null && dragHoverSquare === square;
-                      const isLegalDragHover =
-                        isHoveredDuringDrag && Boolean(legalTarget);
+              {/* Top Wooden Frame Slab Surface (z = 0) */}
+              <div
+                className="preserve-3d pixelated pointer-events-none relative w-full border-2 border-[#8b5e3e] p-[16px] sm:p-[20px]"
+                style={{
+                  backgroundImage: 'url(/sprites/wood-frame.svg)',
+                  backgroundSize: '64px 64px',
+                  boxShadow:
+                    'inset 0 2px 0 rgba(255, 230, 190, 0.25), inset 0 -2px 0 rgba(26, 14, 8, 0.65)',
+                }}
+              >
+                {/* Corner brass pixel rivets */}
+                <span className="pointer-events-none absolute left-1.5 top-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
+                <span className="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
+                <span className="pointer-events-none absolute bottom-1.5 left-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
+                <span className="pointer-events-none absolute bottom-1.5 right-1.5 h-2 w-2 bg-[#cfa04e] shadow-[1px_1px_0_#2b190e]" />
 
-                      return (
-                        <div
-                          key={square}
-                          data-square={square}
-                          onPointerDown={(e) => handleSquarePointerDown(e, square)}
-                          style={{
-                            backgroundImage: isLight
-                              ? 'url(/sprites/tile-light.svg)'
-                              : 'url(/sprites/tile-dark.svg)',
-                            backgroundSize: '100% 100%',
-                            touchAction: 'none',
-                          }}
-                          className={`preserve-3d pixelated board-tile-relief relative aspect-square w-full overflow-visible ${
-                            dragVisual
-                              ? 'cursor-grabbing'
-                              : canInteract && piece && piece.color === role
-                                ? 'cursor-grab'
-                                : canInteract && legalTarget
-                                  ? 'cursor-pointer'
-                                  : 'cursor-default'
-                          }`}
-                        >
-                          {/* Last move warm translucent highlight (flat on tile floor z=0.4px) */}
-                          {isLastMove && (
-                            <div
-                              style={{ transform: 'translateZ(0.4px)' }}
-                              className="pointer-events-none absolute inset-0 bg-[#e8b23c]/36 ring-1 ring-inset ring-[#f5c542]/50"
-                            />
-                          )}
+                {/* Frame Coordinates (a-h, 1-8) with synchronized -180deg counter-rotation */}
+                <div className="pointer-events-none absolute bottom-[2px] left-[19px] right-[19px] grid grid-cols-8 sm:left-[23px] sm:right-[23px]">
+                  {CANONICAL_FILES.map((file) => (
+                    <motion.span
+                      key={`south-${file}`}
+                      initial={false}
+                      animate={{ rotateZ: isFlipped ? -180 : 0 }}
+                      transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
+                      className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
+                        !isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
+                      }`}
+                    >
+                      {file}
+                    </motion.span>
+                  ))}
+                </div>
 
-                          {/* Selected / origin square tint */}
-                          {isSelected && (
-                            <div
-                              style={{ transform: 'translateZ(0.5px)' }}
-                              className="pointer-events-none absolute inset-0 bg-[#ffd56b]/38 ring-2 ring-inset ring-[#fff0b8]/85"
-                            />
-                          )}
+                <div className="pointer-events-none absolute left-[19px] right-[19px] top-[2px] grid grid-cols-8 sm:left-[23px] sm:right-[23px]">
+                  {CANONICAL_FILES.map((file) => (
+                    <motion.span
+                      key={`north-${file}`}
+                      initial={false}
+                      animate={{ rotateZ: isFlipped ? -180 : 0 }}
+                      transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
+                      className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
+                        isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
+                      }`}
+                    >
+                      {file}
+                    </motion.span>
+                  ))}
+                </div>
 
-                          {/* Subtle cursor tracking outline while dragging */}
-                          {isHoveredDuringDrag && !isLegalDragHover && (
-                            <div
-                              style={{ transform: 'translateZ(0.6px)' }}
-                              className="pointer-events-none absolute inset-0 bg-white/12 ring-2 ring-inset ring-white/35"
-                            />
-                          )}
+                <div className="pointer-events-none absolute bottom-[19px] left-[3px] top-[19px] grid grid-rows-8 items-center sm:bottom-[23px] sm:left-[4px] sm:top-[23px]">
+                  {CANONICAL_RANKS.map((rank) => (
+                    <motion.span
+                      key={`west-${rank}`}
+                      initial={false}
+                      animate={{ rotateZ: isFlipped ? -180 : 0 }}
+                      transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
+                      className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
+                        !isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
+                      }`}
+                    >
+                      {rank}
+                    </motion.span>
+                  ))}
+                </div>
 
-                          {/* Vivid target highlight when hovering over a legal destination square */}
-                          {isLegalDragHover && (
-                            <div
-                              style={{ transform: 'translateZ(0.6px)' }}
-                              className="pointer-events-none absolute inset-0 bg-[#ffe082]/48 ring-[3px] ring-inset ring-[#fff9db]"
-                            />
-                          )}
+                <div className="pointer-events-none absolute bottom-[19px] right-[3px] top-[19px] grid grid-rows-8 items-center sm:bottom-[23px] sm:right-[4px] sm:top-[23px]">
+                  {CANONICAL_RANKS.map((rank) => (
+                    <motion.span
+                      key={`east-${rank}`}
+                      initial={false}
+                      animate={{ rotateZ: isFlipped ? -180 : 0 }}
+                      transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
+                      className={`text-center font-pixel text-[8px] leading-none transition-colors duration-300 sm:text-[9px] ${
+                        isFlipped ? 'text-[#f2e2c4]/90' : 'text-[#c7a882]/35'
+                      }`}
+                    >
+                      {rank}
+                    </motion.span>
+                  ))}
+                </div>
 
-                          {/* King in check pulsing crimson glow */}
-                          {isKingInCheck && (
-                            <div
-                              className="pointer-events-none absolute inset-0 animate-pulse"
-                              style={{
-                                transform: 'translateZ(0.6px)',
-                                background:
-                                  'radial-gradient(circle at 50% 55%, rgba(239, 51, 64, 0.82) 0%, rgba(190, 24, 38, 0.44) 62%, rgba(190, 24, 38, 0.12) 100%)',
-                                boxShadow: 'inset 0 0 0 2px rgba(255, 92, 104, 0.88)',
-                              }}
-                            />
-                          )}
+                {/* Recessed inner bezel around the 8x8 playing surface */}
+                <div className="preserve-3d pointer-events-none relative border-[3px] border-[#26150b] bg-[#26150b]">
+                  {/* Fixed Canonical 8x8 Grid (a8..h1) + 4 Corner Homography Anchors */}
+                  <div className="preserve-3d pointer-events-none relative grid grid-cols-8 overflow-visible">
+                    <span
+                      ref={cornerNWRef}
+                      className="pointer-events-none absolute left-0 top-0 h-px w-px bg-transparent"
+                    />
+                    <span
+                      ref={cornerNERef}
+                      className="pointer-events-none absolute left-full top-0 h-px w-px bg-transparent"
+                    />
+                    <span
+                      ref={cornerSERef}
+                      className="pointer-events-none absolute left-full top-full h-px w-px bg-transparent"
+                    />
+                    <span
+                      ref={cornerSWRef}
+                      className="pointer-events-none absolute left-0 top-full h-px w-px bg-transparent"
+                    />
 
-                          {/* Legal move indicator: Empty square -> centered pixel diamond */}
-                          {legalTarget && !legalTarget.isCapture && (
-                            <div
-                              style={{ transform: 'translateZ(0.8px)' }}
-                              className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                            >
+                    {CANONICAL_RANKS.map((rank, rowIdx) =>
+                      CANONICAL_FILES.map((file, colIdx) => {
+                        const square = `${file}${rank}`;
+                        const isLight = (colIdx + rowIdx) % 2 === 0;
+
+                        const piece = piecesBySquare.get(square);
+                        const isSelected = selectedSquare === square;
+                        const isDraggingFromHere = dragVisual?.originSquare === square;
+                        const legalTarget = legalTargets.get(square);
+                        const isLastMove =
+                          lastMove?.from === square || lastMove?.to === square;
+                        const isKingInCheck = checkedKingSquare === square;
+
+                        const isHoveredPlayable =
+                          canInteract &&
+                          !dragVisual &&
+                          hoveredSquare === square &&
+                          Boolean(piece && piece.color === role) &&
+                          !isSelected;
+
+                        const isHoveredLegalClick =
+                          canInteract &&
+                          !dragVisual &&
+                          hoveredSquare === square &&
+                          Boolean(legalTarget) &&
+                          (!piece || piece.color !== role);
+
+                        const isHoveredDuringDrag =
+                          dragVisual !== null && dragHoverSquare === square;
+                        const isLegalDragHover =
+                          isHoveredDuringDrag && Boolean(legalTarget);
+
+                        return (
+                          <div
+                            key={square}
+                            data-square={square}
+                            style={{
+                              backgroundImage: isLight
+                                ? 'url(/sprites/tile-light.svg)'
+                                : 'url(/sprites/tile-dark.svg)',
+                              backgroundSize: '100% 100%',
+                            }}
+                            className="preserve-3d pixelated board-tile-relief pointer-events-none relative aspect-square w-full overflow-visible"
+                          >
+                            {/* Last move warm translucent highlight */}
+                            {isLastMove && (
                               <div
-                                className={`h-[24%] w-[24%] rotate-45 transition-transform duration-100 ${
-                                  isLegalDragHover
-                                    ? 'scale-125 bg-[#18141c]/80'
-                                    : 'bg-[#18141c]/45'
-                                } shadow-[0_0_0_2px_rgba(255,255,255,0.26)]`}
+                                style={{ transform: 'translateZ(0.4px)' }}
+                                className="pointer-events-none absolute inset-0 bg-[#e8b23c]/36 ring-1 ring-inset ring-[#f5c542]/50"
                               />
-                            </div>
-                          )}
+                            )}
 
-                          {/* Legal move indicator: Capture square -> highlighted pixel corners */}
-                          {legalTarget && legalTarget.isCapture && (
-                            <div
-                              style={{ transform: 'translateZ(0.8px)' }}
-                              className={`pointer-events-none absolute inset-0 transition-colors ${
-                                isLegalDragHover ? 'bg-[#e03131]/38' : 'bg-[#d9383a]/22'
-                              }`}
-                            >
-                              <span className="absolute left-[6%] top-[6%] h-[22%] w-[22%] border-l-[3px] border-t-[3px] border-[#e03131]" />
-                              <span className="absolute right-[6%] top-[6%] h-[22%] w-[22%] border-r-[3px] border-t-[3px] border-[#e03131]" />
-                              <span className="absolute bottom-[6%] left-[6%] h-[22%] w-[22%] border-b-[3px] border-l-[3px] border-[#e03131]" />
-                              <span className="absolute bottom-[6%] right-[6%] h-[22%] w-[22%] border-b-[3px] border-r-[3px] border-[#e03131]" />
-                            </div>
-                          )}
-
-                          {/* Upright 2.5D Standee Piece */}
-                          {piece && (
-                            <PieceSprite
-                              uid={piece.uid}
-                              moveSeq={piece.moveSeq}
-                              slideDelta={piece.slideDelta}
-                              justDropped={piece.justDropped}
-                              color={piece.color}
-                              type={piece.type}
-                              isFlipped={isFlipped}
-                              tiltDeg={tiltDeg}
-                              isSelected={isSelected && !isDraggingFromHere}
-                              isHiddenDuringDrag={isDraggingFromHere}
-                            />
-                          )}
-
-                          {/* Pixel Dust / Spark Particles on Capture or Check (counter-rotated upright) */}
-                          <AnimatePresence>
-                            {activeParticle?.square === square && (
+                            {/* Subtle hover feedback on playable friendly piece square */}
+                            {isHoveredPlayable && (
                               <div
+                                style={{ transform: 'translateZ(0.45px)' }}
+                                className="pointer-events-none absolute inset-0 bg-[#fff3c4]/20 ring-2 ring-inset ring-[#fff3c4]/60"
+                              />
+                            )}
+
+                            {/* Selected / origin square tint */}
+                            {isSelected && (
+                              <div
+                                style={{ transform: 'translateZ(0.5px)' }}
+                                className="pointer-events-none absolute inset-0 bg-[#ffd56b]/38 ring-2 ring-inset ring-[#fff0b8]/85"
+                              />
+                            )}
+
+                            {/* Subtle cursor tracking outline while dragging */}
+                            {isHoveredDuringDrag && !isLegalDragHover && (
+                              <div
+                                style={{ transform: 'translateZ(0.6px)' }}
+                                className="pointer-events-none absolute inset-0 bg-white/12 ring-2 ring-inset ring-white/35"
+                              />
+                            )}
+
+                            {/* Vivid target highlight when hovering over a legal destination square */}
+                            {(isLegalDragHover || isHoveredLegalClick) && (
+                              <div
+                                style={{ transform: 'translateZ(0.6px)' }}
+                                className="pointer-events-none absolute inset-0 bg-[#ffe082]/45 ring-[3px] ring-inset ring-[#fff9db]"
+                              />
+                            )}
+
+                            {/* King in check pulsing crimson glow */}
+                            {isKingInCheck && (
+                              <div
+                                className="pointer-events-none absolute inset-0 animate-pulse"
                                 style={{
-                                  transform: `translateZ(18px) rotateZ(${isFlipped ? -180 : 0}deg) rotateX(${-tiltDeg}deg)`,
+                                  transform: 'translateZ(0.6px)',
+                                  background:
+                                    'radial-gradient(circle at 50% 55%, rgba(239, 51, 64, 0.82) 0%, rgba(190, 24, 38, 0.44) 62%, rgba(190, 24, 38, 0.12) 100%)',
+                                  boxShadow: 'inset 0 0 0 2px rgba(255, 92, 104, 0.88)',
                                 }}
+                              />
+                            )}
+
+                            {/* Legal move indicator: Empty square -> centered pixel diamond */}
+                            {legalTarget && !legalTarget.isCapture && (
+                              <div
+                                style={{ transform: 'translateZ(0.8px)' }}
                                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
                               >
-                                {PARTICLE_VECTORS.map((vec, idx) => (
-                                  <motion.span
-                                    key={`${activeParticle.id}-${idx}`}
-                                    initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
-                                    animate={{
-                                      x: vec.x,
-                                      y: vec.y,
-                                      opacity: 0,
-                                      scale: 0.4,
-                                    }}
-                                    exit={{ opacity: 0 }}
-                                    transition={{ duration: 0.32, ease: 'easeOut' }}
-                                    className="absolute h-1.5 w-1.5 shadow-[1px_1px_0_rgba(0,0,0,0.65)]"
-                                    style={{
-                                      backgroundColor:
-                                        activeParticle.kind === 'check' && idx % 2 === 0
-                                          ? '#ff4d5a'
-                                          : vec.color,
-                                    }}
-                                  />
-                                ))}
+                                <div
+                                  className={`h-[24%] w-[24%] rotate-45 transition-transform duration-100 ${
+                                    isLegalDragHover || isHoveredLegalClick
+                                      ? 'scale-125 bg-[#18141c]/80'
+                                      : 'bg-[#18141c]/45'
+                                  } shadow-[0_0_0_2px_rgba(255,255,255,0.26)]`}
+                                />
                               </div>
                             )}
-                          </AnimatePresence>
-                        </div>
-                      );
-                    })
-                  )}
+
+                            {/* Legal move indicator: Capture square -> highlighted pixel corners */}
+                            {legalTarget && legalTarget.isCapture && (
+                              <div
+                                style={{ transform: 'translateZ(0.8px)' }}
+                                className={`pointer-events-none absolute inset-0 transition-colors ${
+                                  isLegalDragHover || isHoveredLegalClick
+                                    ? 'bg-[#e03131]/38'
+                                    : 'bg-[#d9383a]/22'
+                                }`}
+                              >
+                                <span className="absolute left-[6%] top-[6%] h-[22%] w-[22%] border-l-[3px] border-t-[3px] border-[#e03131]" />
+                                <span className="absolute right-[6%] top-[6%] h-[22%] w-[22%] border-r-[3px] border-t-[3px] border-[#e03131]" />
+                                <span className="absolute bottom-[6%] left-[6%] h-[22%] w-[22%] border-b-[3px] border-l-[3px] border-[#e03131]" />
+                                <span className="absolute bottom-[6%] right-[6%] h-[22%] w-[22%] border-b-[3px] border-r-[3px] border-[#e03131]" />
+                              </div>
+                            )}
+
+                            {/* Upright 2.5D Standee Piece */}
+                            {piece && (
+                              <PieceSprite
+                                uid={piece.uid}
+                                square={square}
+                                moveSeq={piece.moveSeq}
+                                slideDelta={piece.slideDelta}
+                                justDropped={piece.justDropped}
+                                color={piece.color}
+                                type={piece.type}
+                                isFlipped={isFlipped}
+                                tiltDeg={tiltDeg}
+                                isSelected={isSelected && !isDraggingFromHere}
+                                isHoveredPlayable={isHoveredPlayable}
+                                isHiddenDuringDrag={isDraggingFromHere}
+                                onRegisterImg={registerPieceImg}
+                              />
+                            )}
+
+                            {/* Pixel Dust / Spark Particles on Capture or Check */}
+                            <AnimatePresence>
+                              {activeParticle?.square === square && (
+                                <div
+                                  style={{
+                                    transform: `translateZ(18px) rotateZ(${isFlipped ? -180 : 0}deg) rotateX(${-tiltDeg}deg)`,
+                                  }}
+                                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                                >
+                                  {PARTICLE_VECTORS.map((vec, idx) => (
+                                    <motion.span
+                                      key={`${activeParticle.id}-${idx}`}
+                                      initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
+                                      animate={{
+                                        x: vec.x,
+                                        y: vec.y,
+                                        opacity: 0,
+                                        scale: 0.4,
+                                      }}
+                                      exit={{ opacity: 0 }}
+                                      transition={{ duration: 0.32, ease: 'easeOut' }}
+                                      className="absolute h-1.5 w-1.5 shadow-[1px_1px_0_rgba(0,0,0,0.65)]"
+                                      style={{
+                                        backgroundColor:
+                                          activeParticle.kind === 'check' && idx % 2 === 0
+                                            ? '#ff4d5a'
+                                            : vec.color,
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
             </motion.div>
           </div>
         </motion.div>
@@ -926,7 +1156,6 @@ export const Board25D: React.FC<Board25DProps> = ({
               transform: `translate3d(${latestPointerPosRef.current.x}px, ${latestPointerPosRef.current.y}px, 0)`,
             }}
           >
-            {/* Separated elliptical ground shadow right under cursor on the board floor */}
             <div
               className="absolute -translate-x-1/2 rounded-full bg-black/55 blur-[2.5px]"
               style={{
@@ -936,7 +1165,6 @@ export const Board25D: React.FC<Board25DProps> = ({
               }}
             />
 
-            {/* Elevated 2.5D Piece Sprite centered directly on cursor tip */}
             <img
               src={`/sprites/${dragVisual.spriteCode}.svg`}
               alt={dragVisual.spriteCode}

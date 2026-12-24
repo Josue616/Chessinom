@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { motion } from 'framer-motion';
 
 export const FLIP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -6,6 +6,7 @@ export const FLIP_DURATION = 0.65;
 
 interface PieceSpriteProps {
   uid: string;
+  square: string;
   moveSeq: number;
   slideDelta: { cols: number; rows: number } | null;
   justDropped?: boolean;
@@ -14,11 +15,18 @@ interface PieceSpriteProps {
   isFlipped: boolean;
   tiltDeg: number;
   isSelected?: boolean;
+  isHoveredPlayable?: boolean;
   isHiddenDuringDrag?: boolean;
+  onRegisterImg?: (
+    square: string,
+    el: HTMLImageElement | null,
+    prevEl?: HTMLImageElement | null
+  ) => void;
 }
 
 export const PieceSprite: React.FC<PieceSpriteProps> = ({
   uid,
+  square,
   moveSeq,
   slideDelta,
   justDropped = false,
@@ -27,9 +35,21 @@ export const PieceSprite: React.FC<PieceSpriteProps> = ({
   isFlipped,
   tiltDeg,
   isSelected = false,
+  isHoveredPlayable = false,
   isHiddenDuringDrag = false,
+  onRegisterImg,
 }) => {
   const spriteCode = `${color}${type.toUpperCase()}`;
+  const lastElRef = React.useRef<HTMLImageElement | null>(null);
+
+  const handleImgRef = useCallback(
+    (el: HTMLImageElement | null) => {
+      const prev = lastElRef.current;
+      lastElRef.current = el;
+      onRegisterImg?.(square, el, prev);
+    },
+    [onRegisterImg, square]
+  );
 
   return (
     <motion.div
@@ -59,21 +79,21 @@ export const PieceSprite: React.FC<PieceSpriteProps> = ({
         animate={{ rotateZ: isFlipped ? -180 : 0 }}
         transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
         style={{ transformOrigin: '50% 50%' }}
-        className="preserve-3d absolute inset-0"
+        className="preserve-3d pointer-events-none absolute inset-0"
       >
         {/* Flat contact shadow lying directly on the board plane (NOT counter-rotated in X) */}
         <motion.div
           initial={false}
           animate={{
-            scaleX: isSelected ? 0.72 : 1,
-            scaleY: isSelected ? 0.68 : 1,
-            opacity: isSelected ? 0.25 : 0.56,
+            scaleX: isSelected ? 0.72 : isHoveredPlayable ? 0.92 : 1,
+            scaleY: isSelected ? 0.68 : isHoveredPlayable ? 0.9 : 1,
+            opacity: isSelected ? 0.25 : isHoveredPlayable ? 0.45 : 0.56,
           }}
           transition={{ duration: 0.15 }}
           style={{
             transform: 'translate3d(-50%, 0, 1px)',
           }}
-          className={`absolute bottom-[10%] left-1/2 h-[23%] w-[64%] rounded-full bg-black/85 transition-[filter] duration-150 ${
+          className={`pointer-events-none absolute bottom-[10%] left-1/2 h-[23%] w-[64%] rounded-full bg-black/85 transition-[filter] duration-150 ${
             isSelected ? 'blur-[3px]' : 'blur-[1.5px]'
           }`}
         />
@@ -85,9 +105,10 @@ export const PieceSprite: React.FC<PieceSpriteProps> = ({
             transformOrigin: 'bottom center',
             transform: `translate3d(0, 0, ${isSelected ? 7 : 2}px) rotateX(${-tiltDeg}deg)`,
           }}
-          className="preserve-3d absolute inset-x-0 bottom-[13%] flex flex-col items-center justify-end transition-transform duration-150"
+          className="preserve-3d pointer-events-none absolute inset-x-0 bottom-[13%] flex flex-col items-center justify-end transition-transform duration-150"
         >
           <motion.img
+            ref={handleImgRef}
             src={`/sprites/${spriteCode}.svg`}
             alt={spriteCode}
             draggable={false}
@@ -99,14 +120,14 @@ export const PieceSprite: React.FC<PieceSpriteProps> = ({
                   : false
             }
             animate={{
-              y: isSelected ? -9 : 0,
-              scale: isSelected ? 1.06 : 1,
+              y: isSelected ? -9 : isHoveredPlayable ? -3 : 0,
+              scale: isSelected ? 1.06 : isHoveredPlayable ? 1.02 : 1,
             }}
             transition={{
               y: { type: 'spring', stiffness: 500, damping: 26 },
               scale: { type: 'spring', stiffness: 500, damping: 26 },
             }}
-            className="pixelated h-full w-auto max-w-none object-contain"
+            className="pixelated pointer-events-none h-full w-auto max-w-none object-contain"
           />
         </div>
       </motion.div>
