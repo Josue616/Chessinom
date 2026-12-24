@@ -100,9 +100,6 @@ export const Lobby: React.FC<LobbyProps> = ({
         <h1 className="font-pixel text-3xl tracking-wider text-[#f5ebd6] drop-shadow-[0_4px_0_#0e0b12] sm:text-5xl">
           CHESS<span className="text-[#e6b450]">INOM</span>
         </h1>
-        <p className="mt-2 max-w-md text-sm text-[#a89d8e]">
-          Ajedrez multijugador instantáneo en <strong className="text-[#ead9b5]">Hi-Bit Pixel Art 2.5D</strong>. Sin cuentas, sin fricción: crea una sala y comparte el enlace.
-        </p>
       </motion.div>
 
       {errorMsg && (
