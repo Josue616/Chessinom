@@ -1,22 +1,31 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 
+export const FLIP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+export const FLIP_DURATION = 0.65;
+
 interface PieceSpriteProps {
   uid: string;
-  dragGen: number;
+  moveSeq: number;
+  slideDelta: { cols: number; rows: number } | null;
   justDropped?: boolean;
   color: 'w' | 'b';
   type: string; // 'p' | 'r' | 'n' | 'b' | 'q' | 'k'
+  isFlipped: boolean;
+  tiltDeg: number;
   isSelected?: boolean;
   isHiddenDuringDrag?: boolean;
 }
 
 export const PieceSprite: React.FC<PieceSpriteProps> = ({
   uid,
-  dragGen,
+  moveSeq,
+  slideDelta,
   justDropped = false,
   color,
   type,
+  isFlipped,
+  tiltDeg,
   isSelected = false,
   isHiddenDuringDrag = false,
 }) => {
@@ -24,51 +33,83 @@ export const PieceSprite: React.FC<PieceSpriteProps> = ({
 
   return (
     <motion.div
-      layoutId={`board-piece-${uid}-g${dragGen}`}
+      key={`${uid}-m${moveSeq}`}
+      initial={
+        slideDelta
+          ? {
+              x: `${slideDelta.cols * 100}%`,
+              y: `${slideDelta.rows * 100}%`,
+            }
+          : false
+      }
+      animate={{ x: '0%', y: '0%' }}
       transition={{
-        layout: {
-          type: 'spring',
-          stiffness: 540,
-          damping: 34,
-          mass: 0.65,
-        },
+        type: 'spring',
+        stiffness: 470,
+        damping: 33,
+        mass: 0.66,
       }}
-      className={`pointer-events-none absolute inset-x-0 bottom-[6%] flex flex-col items-center justify-end select-none ${
-        isHiddenDuringDrag ? 'opacity-0' : 'opacity-100'
+      className={`preserve-3d pointer-events-none absolute inset-0 select-none ${
+        isHiddenDuringDrag ? 'invisible' : 'visible'
       }`}
-      style={{
-        height: '138%',
-      }}
     >
-      {/* Elliptical ground shadow projected onto the square floor */}
+      {/* Synchronized counter-rotation in Z around the square center so the piece always faces the player */}
       <motion.div
         initial={false}
-        animate={{
-          scaleX: isSelected ? 0.82 : 1,
-          scaleY: isSelected ? 0.78 : 1,
-          opacity: isSelected ? 0.34 : 0.48,
-          y: isSelected ? 3 : 0,
-        }}
-        transition={{ duration: 0.14 }}
-        className="absolute bottom-[3%] h-[16%] w-[64%] rounded-full bg-black/80 blur-[1.5px]"
-      />
+        animate={{ rotateZ: isFlipped ? -180 : 0 }}
+        transition={{ duration: FLIP_DURATION, ease: FLIP_EASE }}
+        style={{ transformOrigin: '50% 50%' }}
+        className="preserve-3d absolute inset-0"
+      >
+        {/* Flat contact shadow lying directly on the board plane (NOT counter-rotated in X) */}
+        <motion.div
+          initial={false}
+          animate={{
+            scaleX: isSelected ? 0.72 : 1,
+            scaleY: isSelected ? 0.68 : 1,
+            opacity: isSelected ? 0.25 : 0.56,
+          }}
+          transition={{ duration: 0.15 }}
+          style={{
+            transform: 'translate3d(-50%, 0, 1px)',
+          }}
+          className={`absolute bottom-[10%] left-1/2 h-[23%] w-[64%] rounded-full bg-black/85 transition-[filter] duration-150 ${
+            isSelected ? 'blur-[3px]' : 'blur-[1.5px]'
+          }`}
+        />
 
-      {/* 2.5D Hi-Bit Pixel Art Sprite (32x48 aspect, taller than square for vertical overlap) */}
-      <motion.img
-        src={`/sprites/${spriteCode}.svg`}
-        alt={spriteCode}
-        draggable={false}
-        initial={justDropped ? { y: -7, scale: 1.05 } : false}
-        animate={{
-          y: isSelected ? -6 : 0,
-          scale: isSelected ? 1.05 : 1,
-        }}
-        transition={{
-          y: { type: 'spring', stiffness: 500, damping: 26 },
-          scale: { type: 'spring', stiffness: 500, damping: 26 },
-        }}
-        className="pixelated relative z-10 h-full w-auto max-w-none object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]"
-      />
+        {/* Upright 2.5D Standee: counter-rotated in X (-tiltDeg) from its bottom pedestal anchor */}
+        <div
+          style={{
+            height: '132%',
+            transformOrigin: 'bottom center',
+            transform: `translate3d(0, 0, ${isSelected ? 7 : 2}px) rotateX(${-tiltDeg}deg)`,
+          }}
+          className="preserve-3d absolute inset-x-0 bottom-[13%] flex flex-col items-center justify-end transition-transform duration-150"
+        >
+          <motion.img
+            src={`/sprites/${spriteCode}.svg`}
+            alt={spriteCode}
+            draggable={false}
+            initial={
+              justDropped
+                ? { y: -10, scale: 1.07 }
+                : slideDelta
+                  ? { y: -6, scale: 1.03 }
+                  : false
+            }
+            animate={{
+              y: isSelected ? -9 : 0,
+              scale: isSelected ? 1.06 : 1,
+            }}
+            transition={{
+              y: { type: 'spring', stiffness: 500, damping: 26 },
+              scale: { type: 'spring', stiffness: 500, damping: 26 },
+            }}
+            className="pixelated h-full w-auto max-w-none object-contain"
+          />
+        </div>
+      </motion.div>
     </motion.div>
   );
 };

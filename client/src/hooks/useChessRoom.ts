@@ -499,7 +499,7 @@ export function useChessRoom(activeRoomId: string | null, onNavigate: (path: str
   }, [role, boardFlippedManual]);
 
   const flipBoard = useCallback(() => {
-    soundManager.play('select');
+    soundManager.play('flip');
     setBoardFlippedManual((v) => !v);
   }, []);
 

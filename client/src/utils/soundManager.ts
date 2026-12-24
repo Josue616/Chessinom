@@ -1,4 +1,11 @@
-export type SoundEvent = 'select' | 'move' | 'capture' | 'castle' | 'check' | 'gameOver';
+export type SoundEvent =
+  | 'select'
+  | 'move'
+  | 'capture'
+  | 'castle'
+  | 'check'
+  | 'gameOver'
+  | 'flip';
 
 const MUTE_STORAGE_KEY = 'chessinom_sfx_muted';
 
@@ -95,7 +102,11 @@ class SoundManager {
     if (!ctx) return;
 
     const pitch =
-      event === 'move' || event === 'select' || event === 'capture' || event === 'castle'
+      event === 'move' ||
+      event === 'select' ||
+      event === 'capture' ||
+      event === 'castle' ||
+      event === 'flip'
         ? this.randomPitch(0.05)
         : 1.0;
 
@@ -138,7 +149,6 @@ class SoundManager {
         break;
 
       case 'capture':
-        // Deeper, heavier wood thud + piece clack
         this.synthWoodTap(ctx, now, {
           baseFreq: 168 * pitch,
           endFreq: 48 * pitch,
@@ -176,6 +186,10 @@ class SoundManager {
         });
         break;
 
+      case 'flip':
+        this.synthBoardFlip(ctx, now, pitch);
+        break;
+
       case 'check':
         this.synthCheckAlert(ctx, now);
         break;
@@ -184,6 +198,48 @@ class SoundManager {
         this.synthGameOverChord(ctx, now);
         break;
     }
+  }
+
+  private synthBoardFlip(ctx: AudioContext, startTime: number, pitch: number): void {
+    // Subtle wooden slide whoosh + gentle settle tap
+    const dur = 0.22;
+    const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) {
+      const env = Math.sin((i / noiseLen) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(280 * pitch, startTime);
+    filter.frequency.exponentialRampToValueAtTime(580 * pitch, startTime + dur * 0.5);
+    filter.frequency.exponentialRampToValueAtTime(240 * pitch, startTime + dur);
+    filter.Q.setValueAtTime(1.8, startTime);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, startTime);
+    nGain.gain.linearRampToValueAtTime(0.11, startTime + 0.05);
+    nGain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(startTime);
+
+    // Gentle wooden table settle near end of spin
+    this.synthWoodTap(ctx, startTime + 0.14, {
+      baseFreq: 145 * pitch,
+      endFreq: 62 * pitch,
+      duration: 0.065,
+      volume: 0.16,
+      clickFreq: 720 * pitch,
+      clickVol: 0.05,
+    });
   }
 
   private synthWoodTap(
@@ -198,7 +254,6 @@ class SoundManager {
       clickVol: number;
     }
   ): void {
-    // Low-mid resonant wooden body
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
@@ -217,7 +272,6 @@ class SoundManager {
     osc.start(startTime);
     osc.stop(startTime + opts.duration + 0.01);
 
-    // Filtered noise transient simulating crisp wood grain contact
     const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * 0.028));
     const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -244,8 +298,7 @@ class SoundManager {
   }
 
   private synthCheckAlert(ctx: AudioContext, startTime: number): void {
-    // Crisp two-step tense warning tone
-    const notes = [587.33, 880.0]; // D5 -> A5
+    const notes = [587.33, 880.0];
     notes.forEach((freq, idx) => {
       const t = startTime + idx * 0.065;
       const osc = ctx.createOscillator();
@@ -265,8 +318,7 @@ class SoundManager {
   }
 
   private synthGameOverChord(ctx: AudioContext, startTime: number): void {
-    // Brief, warm, clean cadence chord (no background sustain/loop)
-    const chord = [261.63, 329.63, 392.0, 523.25]; // C4, E4, G4, C5
+    const chord = [261.63, 329.63, 392.0, 523.25];
     chord.forEach((freq, idx) => {
       const t = startTime + idx * 0.055;
       const osc = ctx.createOscillator();
