@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PlayerColor, PromotionPiece } from '../types';
 import { soundManager } from '../utils/soundManager';
+import { useLanguage } from '../utils/i18n';
 
 interface PromotionModalProps {
   isOpen: boolean;
@@ -11,21 +12,12 @@ interface PromotionModalProps {
   onCancel: () => void;
 }
 
-const PROMOTION_OPTIONS: { piece: PromotionPiece; label: string }[] = [
-  { piece: 'q', label: 'Dama' },
-  { piece: 'r', label: 'Torre' },
-  { piece: 'b', label: 'Alfil' },
-  { piece: 'n', label: 'Caballo' },
-];
-
 /**
  * Promotion picker rendered in a body-level portal (outside the 3D board context).
  *
- * Ghost-click protection: the tap/drop that opens this modal can produce a trailing
- * synthesized `click` (very common on mobile) that lands on the freshly mounted
- * backdrop or on one of the options. We only accept a click if a pointerdown happened
- * *inside* the modal after it opened (or if it came from the keyboard), which makes
- * selection deterministic regardless of tap duration or re-renders (e.g. ticking clocks).
+ * Ghost-click protection: only accepts a click if a pointerdown happened inside
+ * the modal after it opened (or via keyboard), preventing trailing touch clicks
+ * from cancelling or triggering unintended choices.
  */
 export const PromotionModal: React.FC<PromotionModalProps> = ({
   isOpen,
@@ -33,13 +25,20 @@ export const PromotionModal: React.FC<PromotionModalProps> = ({
   onSelect,
   onCancel,
 }) => {
+  const { t } = useLanguage();
   const armedRef = useRef(false);
   const downOnBackdropRef = useRef(false);
   const resolvedRef = useRef(false);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
 
-  // Reset guards only when the modal transitions to open (never on unrelated re-renders)
+  const options: { piece: PromotionPiece; label: string }[] = [
+    { piece: 'q', label: t.queen },
+    { piece: 'r', label: t.rook },
+    { piece: 'b', label: t.bishop },
+    { piece: 'n', label: t.knight },
+  ];
+
   useEffect(() => {
     if (!isOpen) return;
     armedRef.current = false;
@@ -58,7 +57,7 @@ export const PromotionModal: React.FC<PromotionModalProps> = ({
   }
 
   const isGenuineClick = (e: React.MouseEvent) =>
-    armedRef.current || e.detail === 0; // detail === 0 -> keyboard (Enter/Space)
+    armedRef.current || e.detail === 0;
 
   const choose = (piece: PromotionPiece) => {
     if (resolvedRef.current) return;
@@ -106,18 +105,18 @@ export const PromotionModal: React.FC<PromotionModalProps> = ({
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="Coronación de peón"
+            aria-label={t.promotionTitle}
             className="max-h-[94dvh] w-full max-w-[380px] overflow-y-auto border-2 border-[#e6b450] bg-[#211c27] p-3.5 shadow-pixel-lg sm:p-5"
           >
             <div className="mb-0.5 text-center font-pixel text-xs uppercase tracking-wider text-[#ffd978] sm:text-sm">
-              Coronación de Peón
+              {t.promotionTitle}
             </div>
             <p className="mb-3 text-center text-[11px] text-[#c7bca8] sm:mb-4 sm:text-xs">
-              Elige la pieza para promocionar
+              {t.promotionSubtitle}
             </p>
 
             <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
-              {PROMOTION_OPTIONS.map(({ piece, label }) => {
+              {options.map(({ piece, label }) => {
                 const code = `${color}${piece.toUpperCase()}`;
                 return (
                   <button
@@ -153,7 +152,7 @@ export const PromotionModal: React.FC<PromotionModalProps> = ({
               }}
               className="mt-3 min-h-[40px] w-full border border-[#4a3f59] bg-[#151119] py-1.5 font-pixel text-[11px] text-[#bfb3a4] transition-colors hover:border-[#7c6d91] hover:text-[#f3ebd8] sm:mt-4 sm:text-xs"
             >
-              Cancelar
+              {t.cancel}
             </button>
           </motion.div>
         </motion.div>

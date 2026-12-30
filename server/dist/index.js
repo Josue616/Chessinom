@@ -29,6 +29,8 @@ if (fs_1.default.existsSync(clientDistPath)) {
 }
 const httpServer = http_1.default.createServer(app);
 const io = new socket_io_1.Server(httpServer, {
+    pingInterval: 25000,
+    pingTimeout: 60000,
     cors: {
         origin: '*',
         methods: ['GET', 'POST'],

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { RotateCcw, Home, Eye } from 'lucide-react';
 import { GameEndReason, PlayerColor, PlayerRole } from '../types';
 import { soundManager } from '../utils/soundManager';
+import { useLanguage } from '../utils/i18n';
 
 interface GameOverModalProps {
   isOpen: boolean;
@@ -15,29 +16,6 @@ interface GameOverModalProps {
   onBackToLobby: () => void;
 }
 
-function getReasonText(reason: GameEndReason): string {
-  switch (reason) {
-    case 'checkmate':
-      return 'Jaque Mate';
-    case 'stalemate':
-      return 'Tablas por Rey Ahogado';
-    case 'repetition':
-      return 'Tablas por Triple Repetición';
-    case 'insufficient_material':
-      return 'Tablas por Material Insuficiente';
-    case 'fifty_move_rule':
-      return 'Tablas por Regla de 50 Jugadas';
-    case 'agreement':
-      return 'Tablas por Acuerdo Mutuo';
-    case 'resignation':
-      return 'Victoria por Rendición';
-    case 'timeout':
-      return 'Victoria por Tiempo Agotado';
-    default:
-      return 'Partida Finalizada';
-  }
-}
-
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   isOpen,
   winner,
@@ -48,19 +26,30 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   onCloseToInspect,
   onBackToLobby,
 }) => {
+  const { t, translateReason } = useLanguage();
   const isSeated = role === 'w' || role === 'b';
   const myVoteCast = isSeated && rematchVotes.includes(role);
   const opponentVoted =
     isSeated && rematchVotes.some((voter) => voter !== role);
 
-  let headline = '¡Empate!';
+  let headline: string = t.drawHeadline;
   let accentClass = 'text-[#e6b450]';
 
   if (winner === 'w') {
-    headline = role === 'w' ? '¡Victoria!' : role === 'b' ? 'Derrota' : '¡Ganan Blancas!';
+    headline =
+      role === 'w'
+        ? t.victoryHeadline
+        : role === 'b'
+          ? t.defeatHeadline
+          : t.whiteWinsHeadline;
     accentClass = role === 'b' ? 'text-[#ff7b7b]' : 'text-[#4ade80]';
   } else if (winner === 'b') {
-    headline = role === 'b' ? '¡Victoria!' : role === 'w' ? 'Derrota' : '¡Ganan Negras!';
+    headline =
+      role === 'b'
+        ? t.victoryHeadline
+        : role === 'w'
+          ? t.defeatHeadline
+          : t.blackWinsHeadline;
     accentClass = role === 'w' ? 'text-[#ff7b7b]' : 'text-[#4ade80]';
   }
 
@@ -87,20 +76,20 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 <>
                   <img
                     src="/sprites/wK.svg"
-                    alt="Rey Blanco"
+                    alt={t.white}
                     className="pixelated h-16 w-auto object-contain"
                   />
                   <span className="pb-3 font-pixel text-lg text-[#e6b450]">½-½</span>
                   <img
                     src="/sprites/bK.svg"
-                    alt="Rey Negro"
+                    alt={t.black}
                     className="pixelated h-16 w-auto object-contain"
                   />
                 </>
               ) : (
                 <img
                   src={`/sprites/${winner === 'b' ? 'bK' : 'wK'}.svg`}
-                  alt="Rey Ganador"
+                  alt={winner === 'b' ? t.black : t.white}
                   className="pixelated h-20 w-auto object-contain drop-shadow-[0_6px_12px_rgba(230,180,80,0.35)]"
                 />
               )}
@@ -110,14 +99,14 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               {headline}
             </h2>
             <p className="mt-1 text-center font-pixel text-xs text-[#e6b450]">
-              {getReasonText(endReason)}
+              {translateReason(endReason)}
             </p>
             <p className="mt-1 text-center text-xs text-[#a99e90]">
               {winner === 'w'
-                ? 'Las piezas Blancas se llevan la partida.'
+                ? t.whiteWinsSub
                 : winner === 'b'
-                  ? 'Las piezas Negras se llevan la partida.'
-                  : 'Ningún bando cede — partida en tablas.'}
+                  ? t.blackWinsSub
+                  : t.drawSub}
             </p>
 
             <div className="mt-6 flex flex-col gap-2.5">
@@ -137,10 +126,10 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 >
                   <RotateCcw className="h-4 w-4" />
                   {myVoteCast
-                    ? `Esperando rival (${rematchVotes.length}/2)...`
+                    ? t.waitingRematch(rematchVotes.length)
                     : opponentVoted
-                      ? '¡Aceptar Revancha! (Colores invertidos)'
-                      : 'Pedir Revancha'}
+                      ? t.acceptRematchBtn
+                      : t.requestRematchBtn}
                 </button>
               )}
 
@@ -153,7 +142,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   }}
                   className="flex items-center justify-center gap-1.5 border border-[#453a54] bg-[#16121b] py-2.5 font-pixel text-[10px] text-[#d8cfc2] transition-colors hover:border-[#786691] hover:text-white"
                 >
-                  <Eye className="h-3.5 w-3.5" /> Revisar Tablero
+                  <Eye className="h-3.5 w-3.5" /> {t.inspectBoardBtn}
                 </button>
 
                 <button
@@ -164,7 +153,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   }}
                   className="flex items-center justify-center gap-1.5 border border-[#453a54] bg-[#16121b] py-2.5 font-pixel text-[10px] text-[#d8cfc2] transition-colors hover:border-[#e6b450] hover:text-[#e6b450]"
                 >
-                  <Home className="h-3.5 w-3.5" /> Ir al Lobby
+                  <Home className="h-3.5 w-3.5" /> {t.goLobbyBtn}
                 </button>
               </div>
             </div>

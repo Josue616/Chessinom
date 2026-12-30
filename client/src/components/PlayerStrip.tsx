@@ -1,6 +1,7 @@
 import React from 'react';
 import { ClockState, PlayerColor, PlayerRole, RoomStateSnapshot } from '../types';
 import { MaterialSummary } from '../utils/material';
+import { useLanguage } from '../utils/i18n';
 
 interface PlayerStripProps {
   side: PlayerColor;
@@ -53,6 +54,7 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
   inCheck,
   compact = false,
 }) => {
+  const { t } = useLanguage();
   const isMe = role === side;
   const isTurn = roomState.status === 'playing' && roomState.turn === side;
   const isCheckedNow = isTurn && inCheck;
@@ -66,32 +68,31 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
     side === 'w' ? material.netWhiteAdvantage : -material.netWhiteAdvantage;
   const clock = formatChessClock(displayClocks[side]);
 
-  // Fixed-slot status badge text & color (never alters line count or height)
-  let statusText = 'En línea';
+  let statusText: string = t.onlineLabel;
   let statusClass = 'text-[#95899e] bg-transparent border-transparent';
 
   if (!filled) {
-    statusText = 'Libre';
+    statusText = t.openSeat;
     statusClass = 'text-[#7c7187] bg-transparent border-transparent';
   } else if (!connected) {
-    statusText = 'Reconectando';
+    statusText = t.reconnecting;
     statusClass = 'text-[#fbbf24] bg-[#3b2a10] border-[#f59e0b]/50';
   } else if (roomState.status === 'finished') {
     if (roomState.winner === side) {
-      statusText = 'Ganador';
+      statusText = t.winnerTag;
       statusClass = 'text-[#86efac] bg-[#163622] border-[#4ade80]/50';
     } else if (roomState.winner === 'draw') {
-      statusText = 'Tablas';
+      statusText = t.drawTag;
       statusClass = 'text-[#fde68a] bg-[#332814] border-[#e6b450]/40';
     } else {
-      statusText = 'Finalizada';
+      statusText = t.finishedTag;
       statusClass = 'text-[#95899e] bg-transparent border-transparent';
     }
   } else if (isCheckedNow) {
-    statusText = '¡JAQUE!';
+    statusText = t.checkTag;
     statusClass = 'text-[#fecaca] bg-[#5c161e] border-[#f87171] animate-pulse';
   } else if (isTurn) {
-    statusText = isMe ? 'TU TURNO' : 'TURNO RIVAL';
+    statusText = isMe ? t.yourTurnTag : t.opponentTurnTag;
     statusClass = 'text-[#fde68a] bg-[#382b14] border-[#e6b450]/60';
   }
 
@@ -117,7 +118,7 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
           >
             <img
               src={`/sprites/${side}K.svg`}
-              alt={side === 'w' ? 'Blancas' : 'Negras'}
+              alt={side === 'w' ? t.white : t.black}
               className={`pixelated w-auto object-contain ${compact ? 'h-5' : 'h-6'}`}
             />
             <span
@@ -136,12 +137,12 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
               compact ? 'text-[10px]' : 'text-xs'
             }`}
           >
-            {side === 'w' ? 'Blancas' : 'Negras'}
+            {side === 'w' ? t.white : t.black}
           </span>
 
           {isMe && (
             <span className="shrink-0 border border-[#e6b450]/50 bg-[#e6b450]/15 px-1 py-0.2 font-pixel text-[8px] leading-tight text-[#e6b450]">
-              TÚ
+              {t.you}
             </span>
           )}
 
@@ -177,7 +178,7 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">
           {capturedList.length === 0 ? (
             <span className="truncate text-[9px] leading-none text-[#645a70]">
-              Sin capturas
+              {t.noCaptures}
             </span>
           ) : (
             capturedList.map((p, idx) => (

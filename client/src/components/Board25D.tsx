@@ -36,8 +36,10 @@ interface TrackedPiece {
 
 interface LegalTarget {
   to: string;
+  moveTo: string;
   isCapture: boolean;
   isPromotion: boolean;
+  isCastleRookTarget?: boolean;
 }
 
 interface ActiveDragSession {
@@ -143,9 +145,31 @@ function computeLegalMapForSquare(chess: Chess, square: string): Map<string, Leg
       const existing = map.get(m.to);
       map.set(m.to, {
         to: m.to,
+        moveTo: m.to,
         isCapture: Boolean(m.captured) || m.flags.includes('e'),
         isPromotion: Boolean(m.promotion) || existing?.isPromotion || false,
       });
+
+      // Also allow castling by clicking or dragging the King directly onto its own Rook
+      if (m.piece === 'k' && m.flags.includes('k')) {
+        const rookSq = m.color === 'w' ? 'h1' : 'h8';
+        map.set(rookSq, {
+          to: rookSq,
+          moveTo: m.to,
+          isCapture: false,
+          isPromotion: false,
+          isCastleRookTarget: true,
+        });
+      } else if (m.piece === 'k' && m.flags.includes('q')) {
+        const rookSq = m.color === 'w' ? 'a1' : 'a8';
+        map.set(rookSq, {
+          to: rookSq,
+          moveTo: m.to,
+          isCapture: false,
+          isPromotion: false,
+          isCastleRookTarget: true,
+        });
+      }
     }
   } catch {
     // ignore invalid square
@@ -634,7 +658,7 @@ export const Board25D: React.FC<Board25DProps> = ({
           if (target) {
             handlersRef.current.executeOrPromptMove(
               originSquare,
-              dropSquare,
+              target.moveTo,
               target,
               pieceUid
             );
@@ -693,9 +717,13 @@ export const Board25D: React.FC<Board25DProps> = ({
     const piece = piecesBySquare.get(square);
 
     const target = legalTargets.get(square);
-    if (selectedSquare && target && (!piece || piece.color !== role)) {
+    if (
+      selectedSquare &&
+      target &&
+      (target.isCastleRookTarget || !piece || piece.color !== role)
+    ) {
       e.preventDefault();
-      executeOrPromptMove(selectedSquare, square, target);
+      executeOrPromptMove(selectedSquare, target.moveTo, target);
       return;
     }
 
@@ -738,7 +766,9 @@ export const Board25D: React.FC<Board25DProps> = ({
     const isLegalDest =
       selectedSquare !== null &&
       legalTargets.has(hoveredSquare) &&
-      (!hoveredPiece || hoveredPiece.color !== role);
+      (legalTargets.get(hoveredSquare)?.isCastleRookTarget ||
+        !hoveredPiece ||
+        hoveredPiece.color !== role);
 
     if (isLegalDest) return 'cursor-pointer';
     if (hoveredPiece && hoveredPiece.color === role) return 'cursor-grab';
@@ -1012,7 +1042,9 @@ export const Board25D: React.FC<Board25DProps> = ({
                           !dragVisual &&
                           hoveredSquare === square &&
                           Boolean(legalTarget) &&
-                          (!piece || piece.color !== role);
+                          (Boolean(legalTarget?.isCastleRookTarget) ||
+                            !piece ||
+                            piece.color !== role);
 
                         const isHoveredDuringDrag =
                           dragVisual !== null && dragHoverSquare === square;
@@ -1084,8 +1116,8 @@ export const Board25D: React.FC<Board25DProps> = ({
                               />
                             )}
 
-                            {/* Legal move indicator: Empty square -> centered pixel diamond */}
-                            {legalTarget && !legalTarget.isCapture && (
+                            {/* Legal move indicator: Empty square -> centered pixel diamond (omit on castling rook alias so board stays clean) */}
+                            {legalTarget && !legalTarget.isCapture && !legalTarget.isCastleRookTarget && (
                               <div
                                 style={{ transform: 'translateZ(0.8px)' }}
                                 className="pointer-events-none absolute inset-0 flex items-center justify-center"

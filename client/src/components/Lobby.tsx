@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Clock, Swords, LogIn, Sparkles } from 'lucide-react';
 import { PreferredColor } from '../types';
 import { soundManager } from '../utils/soundManager';
+import { LanguageToggle, useLanguage } from '../utils/i18n';
 
 interface LobbyProps {
   connected: boolean;
@@ -11,23 +12,6 @@ interface LobbyProps {
   onCreateRoom: (preferredColor: PreferredColor, timeControl: number | null) => void;
   onJoinRoom: (roomId: string) => void;
 }
-
-const COLOR_CHOICES: {
-  id: PreferredColor;
-  label: string;
-  sprite?: string;
-}[] = [
-  { id: 'w', label: 'Blancas', sprite: '/sprites/wK.svg' },
-  { id: 'random', label: 'Aleatorio' },
-  { id: 'b', label: 'Negras', sprite: '/sprites/bK.svg' },
-];
-
-const TIME_CHOICES: { label: string; seconds: number | null; desc: string }[] = [
-  { label: 'Sin límite', seconds: null, desc: 'Casual' },
-  { label: '5 min', seconds: 300, desc: 'Blitz' },
-  { label: '10 min', seconds: 600, desc: 'Rápida' },
-  { label: '15 min', seconds: 900, desc: 'Clásica' },
-];
 
 function extractRoomCode(input: string): string {
   const trimmed = input.trim();
@@ -45,9 +29,25 @@ export const Lobby: React.FC<LobbyProps> = ({
   onCreateRoom,
   onJoinRoom,
 }) => {
+  const { t, translateError } = useLanguage();
   const [preferredColor, setPreferredColor] = useState<PreferredColor>('random');
   const [timeControl, setTimeControl] = useState<number | null>(600);
   const [joinCode, setJoinCode] = useState('');
+
+  const colorChoices: { id: PreferredColor; label: string; sprite?: string }[] = [
+    { id: 'w', label: t.white, sprite: '/sprites/wK.svg' },
+    { id: 'random', label: t.random },
+    { id: 'b', label: t.black, sprite: '/sprites/bK.svg' },
+  ];
+
+  const timeChoices: { label: string; seconds: number | null; desc: string }[] = [
+    { label: t.unlimited, seconds: null, desc: t.casual },
+    { label: `5 ${t.minUnit}`, seconds: 300, desc: t.blitz },
+    { label: `10 ${t.minUnit}`, seconds: 600, desc: t.rapid },
+    { label: `15 ${t.minUnit}`, seconds: 900, desc: t.classical },
+  ];
+
+  const translatedError = translateError(errorMsg);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +58,12 @@ export const Lobby: React.FC<LobbyProps> = ({
   };
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col items-center justify-center px-4 py-10">
+    <div className="relative mx-auto flex min-h-screen w-full max-w-4xl flex-col items-center justify-center px-4 py-10">
+      {/* Top-Right Language Switcher */}
+      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
+        <LanguageToggle />
+      </div>
+
       {/* Hero Header with Hi-Bit 2.5D Sprites Showcase */}
       <motion.div
         initial={{ opacity: 0, y: -12 }}
@@ -69,28 +74,28 @@ export const Lobby: React.FC<LobbyProps> = ({
         <div className="mb-3 flex items-end gap-3">
           <motion.img
             src="/sprites/wN.svg"
-            alt="Caballo Blanco"
+            alt={t.knight}
             animate={{ y: [0, -4, 0] }}
             transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
             className="pixelated h-16 w-auto drop-shadow-[0_6px_8px_rgba(0,0,0,0.6)] sm:h-20"
           />
           <motion.img
             src="/sprites/wK.svg"
-            alt="Rey Blanco"
+            alt={t.white}
             animate={{ y: [0, -5, 0] }}
             transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.3 }}
             className="pixelated h-20 w-auto drop-shadow-[0_8px_12px_rgba(230,180,80,0.28)] sm:h-24"
           />
           <motion.img
             src="/sprites/bQ.svg"
-            alt="Dama Negra"
+            alt={t.queen}
             animate={{ y: [0, -5, 0] }}
             transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}
             className="pixelated h-20 w-auto drop-shadow-[0_8px_12px_rgba(0,0,0,0.65)] sm:h-24"
           />
           <motion.img
             src="/sprites/bR.svg"
-            alt="Torre Negra"
+            alt={t.rook}
             animate={{ y: [0, -4, 0] }}
             transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut', delay: 0.9 }}
             className="pixelated h-16 w-auto drop-shadow-[0_6px_8px_rgba(0,0,0,0.6)] sm:h-20"
@@ -102,9 +107,9 @@ export const Lobby: React.FC<LobbyProps> = ({
         </h1>
       </motion.div>
 
-      {errorMsg && (
+      {translatedError && (
         <div className="mb-6 w-full max-w-xl border-2 border-[#e03131] bg-[#36151a] px-4 py-2.5 text-center font-pixel text-xs text-[#ffa8a8]">
-          {errorMsg}
+          {translatedError}
         </div>
       )}
 
@@ -120,17 +125,17 @@ export const Lobby: React.FC<LobbyProps> = ({
           <div className="mb-5 flex items-center gap-2 border-b border-[#332b3e] pb-3">
             <Swords className="h-5 w-5 text-[#e6b450]" />
             <h2 className="font-pixel text-sm uppercase tracking-wider text-[#f3ebd8]">
-              Crear Nueva Sala
+              {t.createNewRoom}
             </h2>
           </div>
 
           {/* Color Selection */}
           <div className="mb-5">
             <label className="mb-2 block font-pixel text-[11px] uppercase text-[#b5a998]">
-              1. Elige tu bando
+              {t.chooseSide}
             </label>
             <div className="grid grid-cols-3 gap-2.5">
-              {COLOR_CHOICES.map((choice) => {
+              {colorChoices.map((choice) => {
                 const selected = preferredColor === choice.id;
                 return (
                   <button
@@ -184,14 +189,14 @@ export const Lobby: React.FC<LobbyProps> = ({
           <div className="mb-6">
             <label className="mb-2 flex items-center gap-1.5 font-pixel text-[11px] uppercase text-[#b5a998]">
               <Clock className="h-3.5 w-3.5 text-[#e6b450]" />
-              2. Control de tiempo
+              {t.timeControl}
             </label>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {TIME_CHOICES.map((tc) => {
+              {timeChoices.map((tc) => {
                 const selected = timeControl === tc.seconds;
                 return (
                   <button
-                    key={tc.label}
+                    key={String(tc.seconds)}
                     type="button"
                     onClick={() => {
                       soundManager.play('select');
@@ -223,10 +228,10 @@ export const Lobby: React.FC<LobbyProps> = ({
             className="w-full border-2 border-[#ffd978] bg-[#d49b2a] py-3.5 font-pixel text-xs uppercase tracking-wider text-[#18141c] shadow-[0_5px_0_0_#75500e] transition-all hover:bg-[#e5ad3b] active:translate-y-1 active:shadow-[0_2px_0_0_#75500e] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {creating
-              ? 'Creando Sala...'
+              ? t.creatingRoom
               : !connected
-                ? 'Conectando al servidor...'
-                : 'Crear Sala y Obtener Enlace'}
+                ? t.connectingServer
+                : t.createRoomBtn}
           </button>
         </motion.section>
 
@@ -241,12 +246,12 @@ export const Lobby: React.FC<LobbyProps> = ({
             <div className="mb-5 flex items-center gap-2 border-b border-[#332b3e] pb-3">
               <LogIn className="h-5 w-5 text-[#a78bfa]" />
               <h2 className="font-pixel text-sm uppercase tracking-wider text-[#f3ebd8]">
-                Unirse con Código
+                {t.joinWithCode}
               </h2>
             </div>
 
             <p className="mb-4 text-xs leading-relaxed text-[#a89d8e]">
-              Ingresa el código de 4 a 6 caracteres que te compartió tu amigo (o pega el enlace completo de la sala).
+              {t.joinDescription}
             </p>
 
             <form onSubmit={handleJoinSubmit} className="flex flex-col gap-3">
@@ -254,7 +259,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 type="text"
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
-                placeholder="Ej. K7P9"
+                placeholder={t.codePlaceholder}
                 maxLength={64}
                 className="w-full border-2 border-[#453a54] bg-[#130f18] px-4 py-3 text-center font-pixel text-lg uppercase tracking-[0.22em] text-[#ffd978] placeholder:text-[#554b63] focus:border-[#e6b450] focus:outline-none"
               />
@@ -264,26 +269,24 @@ export const Lobby: React.FC<LobbyProps> = ({
                 disabled={extractRoomCode(joinCode).length < 4}
                 className="w-full border-2 border-[#786691] bg-[#2e263b] py-3 font-pixel text-xs uppercase tracking-wider text-[#f3ebd8] shadow-[0_4px_0_0_#141019] transition-all hover:border-[#a78bfa] hover:bg-[#3a304a] active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Entrar a la Sala
+                {t.enterRoomBtn}
               </button>
             </form>
           </div>
 
           <div className="mt-6 border-t border-[#2f273a] pt-4 text-[11px] text-[#857a91]">
             <div className="flex items-center justify-between">
-              <span>Estado del servidor:</span>
+              <span>{t.serverStatus}</span>
               <span className="flex items-center gap-1.5 font-pixel text-[10px]">
                 <span
                   className={`h-2 w-2 ${
                     connected ? 'bg-[#4ade80]' : 'animate-pulse bg-[#f59e0b]'
                   }`}
                 />
-                {connected ? 'ONLINE' : 'CONECTANDO'}
+                {connected ? t.online : t.connecting}
               </span>
             </div>
-            <p className="mt-1.5 text-[10px] text-[#6d6378]">
-              Reglas FIDE oficiales • Modo espectador automático • Reconexión instantánea.
-            </p>
+            <p className="mt-1.5 text-[10px] text-[#6d6378]">{t.lobbyFeatures}</p>
           </div>
         </motion.section>
       </div>

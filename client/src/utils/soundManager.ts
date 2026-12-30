@@ -9,11 +9,126 @@ export type SoundEvent =
 
 const MUTE_STORAGE_KEY = 'chessinom_sfx_muted';
 
+/**
+ * Encodes a mono Float32Array (-1..1) into a tiny PCM 16-bit WAV Blob URL so that
+ * background tabs can still play move/check alerts cleanly via HTMLAudioElement
+ * even when browsers throttle or suspend AudioContext in hidden tabs.
+ */
+function encodeWavBlobUrl(samples: Float32Array, sampleRate = 22050): string | null {
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined') return null;
+  const numSamples = samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
+function buildOfflineWoodWav(
+  variant: 'move' | 'capture' | 'castle' | 'check' | 'gameOver'
+): string | null {
+  const sr = 22050;
+  const dur =
+    variant === 'gameOver'
+      ? 0.45
+      : variant === 'castle'
+        ? 0.24
+        : variant === 'check'
+          ? 0.24
+          : 0.14;
+  const len = Math.floor(sr * dur);
+  const out = new Float32Array(len);
+
+  const addWoodHit = (
+    startSec: number,
+    f0: number,
+    f1: number,
+    hitDur: number,
+    vol: number
+  ) => {
+    const startIdx = Math.floor(startSec * sr);
+    const hitLen = Math.floor(hitDur * sr);
+    let phase = 0;
+    for (let i = 0; i < hitLen && startIdx + i < len; i++) {
+      const t = i / hitLen;
+      const freq = f0 * Math.pow(f1 / f0, t);
+      phase += (2 * Math.PI * freq) / sr;
+      // Soft triangle + subtle noise transient for wood body
+      const tri = (2 / Math.PI) * Math.asin(Math.sin(phase));
+      const env = Math.min(1, i / (sr * 0.004)) * Math.exp(-t * 5.2);
+      const click = i < sr * 0.018 ? (Math.random() * 2 - 1) * Math.exp(-i / (sr * 0.005)) * 0.35 : 0;
+      out[startIdx + i] += (tri + click) * env * vol;
+    }
+  };
+
+  if (variant === 'move') {
+    addWoodHit(0, 215, 74, 0.09, 0.55);
+  } else if (variant === 'capture') {
+    addWoodHit(0, 168, 48, 0.13, 0.72);
+    addWoodHit(0.018, 390, 160, 0.055, 0.32);
+  } else if (variant === 'castle') {
+    addWoodHit(0, 210, 74, 0.085, 0.55);
+    addWoodHit(0.095, 235, 82, 0.085, 0.52);
+  } else if (variant === 'check') {
+    const notes = [587.33, 880.0];
+    notes.forEach((freq, idx) => {
+      const startIdx = Math.floor(idx * 0.065 * sr);
+      const nLen = Math.floor(0.15 * sr);
+      for (let i = 0; i < nLen && startIdx + i < len; i++) {
+        const t = i / nLen;
+        const env = Math.min(1, i / (sr * 0.006)) * Math.exp(-t * 4.5);
+        out[startIdx + i] += Math.sin((2 * Math.PI * freq * i) / sr) * env * 0.35;
+      }
+    });
+  } else if (variant === 'gameOver') {
+    const chord = [261.63, 329.63, 392.0, 523.25];
+    chord.forEach((freq, idx) => {
+      const startIdx = Math.floor(idx * 0.05 * sr);
+      const nLen = Math.floor(0.36 * sr);
+      for (let i = 0; i < nLen && startIdx + i < len; i++) {
+        const t = i / nLen;
+        const env = Math.min(1, i / (sr * 0.01)) * Math.exp(-t * 4.0);
+        out[startIdx + i] += Math.sin((2 * Math.PI * freq * i) / sr) * env * 0.22;
+      }
+    });
+  }
+
+  return encodeWavBlobUrl(out, sr);
+}
+
 class SoundManager {
   private ctx: AudioContext | null = null;
   private muted: boolean = false;
   private customBuffers = new Map<SoundEvent, AudioBuffer>();
+  private bgAudioUrls = new Map<SoundEvent, string>();
   private listeners = new Set<(muted: boolean) => void>();
+  private unlocked = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -22,7 +137,37 @@ class SoundManager {
       } catch {
         this.muted = false;
       }
+
+      // Eagerly unlock Web Audio on first user interaction so later rival moves (even in background tabs) sound reliably
+      const unlockOnce = () => {
+        this.unlock();
+        if (this.unlocked) {
+          window.removeEventListener('pointerdown', unlockOnce);
+          window.removeEventListener('keydown', unlockOnce);
+          window.removeEventListener('touchstart', unlockOnce);
+        }
+      };
+      window.addEventListener('pointerdown', unlockOnce, { passive: true });
+      window.addEventListener('keydown', unlockOnce, { passive: true });
+      window.addEventListener('touchstart', unlockOnce, { passive: true });
     }
+  }
+
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    this.ensureBgAudioCache();
+    this.unlocked = true;
+  }
+
+  private ensureBgAudioCache(): void {
+    if (this.bgAudioUrls.size > 0 || typeof window === 'undefined') return;
+    (['move', 'capture', 'castle', 'check', 'gameOver'] as const).forEach((ev) => {
+      const url = buildOfflineWoodWav(ev);
+      if (url) this.bgAudioUrls.set(ev, url);
+    });
   }
 
   private ensureContext(): AudioContext | null {
@@ -34,9 +179,6 @@ class SoundManager {
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
@@ -97,10 +239,47 @@ class SoundManager {
   }
 
   public play(event: SoundEvent): void {
-    if (this.muted) return;
+    if (this.muted || typeof window === 'undefined') return;
+
+    // When the browser tab is hidden (background), AudioContext can be suspended/throttled.
+    // Playing our pre-synthesized in-memory WAV via HTMLAudioElement stays audible in background tabs.
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.ensureBgAudioCache();
+      const url = this.bgAudioUrls.get(event);
+      if (url) {
+        try {
+          const audio = new Audio(url);
+          audio.volume = 0.85;
+          audio.play().catch(() => {
+            this.playViaWebAudio(event);
+          });
+          return;
+        } catch {
+          // Fall through to Web Audio
+        }
+      }
+    }
+
+    this.playViaWebAudio(event);
+  }
+
+  private playViaWebAudio(event: SoundEvent): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
+    const trigger = () => this.scheduleWebAudio(ctx, event);
+
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(trigger)
+        .catch(() => {});
+    } else {
+      trigger();
+    }
+  }
+
+  private scheduleWebAudio(ctx: AudioContext, event: SoundEvent): void {
     const pitch =
       event === 'move' ||
       event === 'select' ||
@@ -201,7 +380,6 @@ class SoundManager {
   }
 
   private synthBoardFlip(ctx: AudioContext, startTime: number, pitch: number): void {
-    // Subtle wooden slide whoosh + gentle settle tap
     const dur = 0.22;
     const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
     const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
@@ -231,7 +409,6 @@ class SoundManager {
     nGain.connect(ctx.destination);
     noise.start(startTime);
 
-    // Gentle wooden table settle near end of spin
     this.synthWoodTap(ctx, startTime + 0.14, {
       baseFreq: 145 * pitch,
       endFreq: 62 * pitch,

@@ -26,6 +26,7 @@ import {
 } from '../types';
 import { MaterialSummary } from '../utils/material';
 import { soundManager } from '../utils/soundManager';
+import { LanguageToggle, useLanguage } from '../utils/i18n';
 import { PlayerStrip } from './PlayerStrip';
 
 function formatSanChunk(text: string): React.ReactNode {
@@ -106,7 +107,6 @@ const MoveNotation: React.FC<{ move: MoveRecord }> = ({ move }) => {
     );
   }
 
-  // Strip English SAN piece prefix (R, N, B, Q, K) since the pixel sprite icon represents the piece
   const textWithoutPiece = /^[NBRQK]/.test(move.san)
     ? move.san.slice(1)
     : move.san;
@@ -143,6 +143,7 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
   onSelectPly,
   className = 'h-44',
 }) => {
+  const { t } = useLanguage();
   const historyEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -169,7 +170,7 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
 
   return (
     <div className={`flex flex-col border-2 border-[#352c40] bg-[#1b1622] ${className}`}>
-      {/* Fixed-height header + navigation controls (never shifts height when viewing past) */}
+      {/* Fixed-height header + navigation controls */}
       <div className="flex h-[32px] shrink-0 items-center justify-between border-b border-[#2d2536] bg-[#15111a] px-2.5">
         {isViewingPast ? (
           <button
@@ -180,21 +181,19 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
             }}
             className="tabular-nums flex items-center gap-1.5 truncate bg-[#3b2c1a] px-1.5 py-0.5 font-pixel text-[9px] text-[#f5c542] hover:bg-[#4d3920]"
           >
-            <span>
-              Turno {currentPly}/{totalPlies}
-            </span>
-            <span className="underline">Vivo →</span>
+            <span>{t.viewingMove(currentPly, totalPlies)}</span>
+            <span className="underline">{t.backToLive}</span>
           </button>
         ) : (
           <span className="tabular-nums truncate font-pixel text-[10px] uppercase tracking-wider text-[#b7ab9a]">
-            Historial ({totalPlies})
+            {t.historyTitle(totalPlies)}
           </span>
         )}
 
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
-            title="Ir al inicio"
+            title={t.goStart}
             disabled={currentPly === 0}
             onClick={() => {
               soundManager.play('select');
@@ -206,7 +205,7 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
           </button>
           <button
             type="button"
-            title="Jugada anterior (←)"
+            title={t.prevMove}
             disabled={currentPly === 0}
             onClick={() => {
               soundManager.play('select');
@@ -218,7 +217,7 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
           </button>
           <button
             type="button"
-            title="Jugada siguiente (→)"
+            title={t.nextMove}
             disabled={!isViewingPast}
             onClick={() => {
               soundManager.play('select');
@@ -230,7 +229,7 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
           </button>
           <button
             type="button"
-            title="Ir al presente"
+            title={t.goLive}
             disabled={!isViewingPast}
             onClick={() => {
               soundManager.play('select');
@@ -243,11 +242,11 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
         </div>
       </div>
 
-      {/* Scrollable SAN table */}
+      {/* Scrollable SAN table with piece icons */}
       <div className="pixel-scroll min-h-0 flex-1 overflow-y-auto px-2 py-1.5 font-mono text-xs">
         {movePairs.length === 0 ? (
           <div className="flex h-full items-center justify-center text-center text-[11px] text-[#665c72]">
-            Sin movimientos aún.
+            {t.noMovesYet}
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
@@ -325,10 +324,6 @@ interface QuickControlsBarProps {
   onReopenResultModal: () => void;
 }
 
-/**
- * Fixed-height Quick Controls bar (min 44px touch targets) where inline resign confirmation
- * swaps inside the exact same fixed container so 0px layout shift occurs.
- */
 export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
   roomState,
   role,
@@ -340,6 +335,7 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
   onResign,
   onReopenResultModal,
 }) => {
+  const { t } = useLanguage();
   const [muted, setMuted] = useState(() => soundManager.isMuted());
   const [confirmResign, setConfirmResign] = useState(false);
 
@@ -366,7 +362,7 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
         className={`flex w-full shrink-0 items-center justify-between gap-2 border-2 border-[#e03131]/80 bg-[#26141a] px-2.5 ${barHeight}`}
       >
         <span className="truncate font-pixel text-[10px] text-[#ffa8a8]">
-          ¿Rendirse?
+          {t.resignConfirm}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -377,7 +373,7 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
             }}
             className="min-h-[40px] min-w-[44px] border border-[#e03131] bg-[#4c171e] px-3 font-pixel text-[10px] text-[#ffc9c9] hover:bg-[#631e27]"
           >
-            Sí
+            {t.yes}
           </button>
           <button
             type="button"
@@ -387,7 +383,7 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
             }}
             className="min-h-[40px] min-w-[44px] border border-[#4a3f59] bg-[#26202e] px-3 font-pixel text-[10px] text-[#d8cfc2] hover:bg-[#322a3d]"
           >
-            No
+            {t.no}
           </button>
         </div>
       </div>
@@ -403,7 +399,7 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
       {showHistoryButton && (
         <button
           type="button"
-          title="Abrir historial de movimientos"
+          title={t.openHistoryTitle}
           onClick={() => {
             soundManager.play('select');
             onOpenHistory?.();
@@ -419,7 +415,7 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
 
       <button
         type="button"
-        title={muted ? 'Activar efectos de sonido' : 'Silenciar efectos de sonido'}
+        title={muted ? t.unmuteTitle : t.muteTitle}
         onClick={() => soundManager.toggleMute()}
         className={`flex min-h-[40px] min-w-[40px] items-center justify-center gap-1 border px-1 transition-colors ${
           muted
@@ -433,13 +429,13 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
           <Volume2 className="h-3.5 w-3.5 shrink-0" />
         )}
         <span className="hidden font-pixel text-[9px] sm:inline">
-          {muted ? 'Mudo' : 'SFX'}
+          {muted ? t.mutedLabel : t.sfxLabel}
         </span>
       </button>
 
       <button
         type="button"
-        title="Girar tablero 180°"
+        title={t.flipTitle}
         onClick={onFlipBoard}
         className="flex min-h-[40px] min-w-[40px] items-center justify-center gap-1 border border-[#3d3449] bg-[#15111a] px-1 text-[#d8cfc2] transition-colors hover:border-[#6f5e85] hover:text-white"
       >
@@ -457,18 +453,14 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
           className="col-span-2 flex min-h-[40px] items-center justify-center gap-1.5 border border-[#e6b450] bg-[#2b2216] px-2 text-[#f5c542] transition-colors hover:bg-[#3b2e1d]"
         >
           <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate font-pixel text-[9px]">Revancha</span>
+          <span className="truncate font-pixel text-[9px]">{t.rematchShort}</span>
         </button>
       ) : (
         <>
           <button
             type="button"
             disabled={!isPlaying || !isSeatedPlayer || outgoingDrawOffer}
-            title={
-              outgoingDrawOffer
-                ? 'Oferta de tablas enviada'
-                : 'Ofrecer tablas al rival'
-            }
+            title={outgoingDrawOffer ? t.drawSentTitle : t.offerDrawTitle}
             onClick={() => {
               soundManager.play('select');
               onOfferDraw();
@@ -477,14 +469,14 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
           >
             <Handshake className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden font-pixel text-[9px] sm:inline">
-              {outgoingDrawOffer ? 'Enviada' : 'Tablas'}
+              {outgoingDrawOffer ? t.drawSentLabel : t.drawLabel}
             </span>
           </button>
 
           <button
             type="button"
             disabled={!isPlaying || !isSeatedPlayer}
-            title="Rendirse"
+            title={t.resignLabel}
             onClick={() => {
               soundManager.play('select');
               setConfirmResign(true);
@@ -492,7 +484,9 @@ export const QuickControlsBar: React.FC<QuickControlsBarProps> = ({
             className="flex min-h-[40px] min-w-[40px] items-center justify-center gap-1 border border-[#3d3449] bg-[#15111a] px-1 text-[#d8cfc2] transition-colors hover:border-[#e03131] hover:text-[#ff7b7b] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Flag className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden font-pixel text-[9px] sm:inline">Rendirse</span>
+            <span className="hidden font-pixel text-[9px] sm:inline">
+              {t.resignLabel}
+            </span>
           </button>
         </>
       )}
@@ -545,6 +539,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({
   onResign,
   onReopenResultModal,
 }) => {
+  const { t } = useLanguage();
   const topColor: PlayerColor = orientation === 'w' ? 'b' : 'w';
   const bottomColor: PlayerColor = orientation === 'w' ? 'w' : 'b';
 
@@ -559,7 +554,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({
     <aside
       className={`relative flex flex-col ${
         compactLandscape
-          ? 'h-full w-[248px] shrink-0 justify-between gap-1.5 py-0.5 md:w-[278px]'
+          ? 'h-full w-[258px] shrink-0 justify-between gap-1.5 py-0.5 md:w-[288px]'
           : 'w-full max-w-[540px] gap-2.5 lg:w-[348px] lg:shrink-0'
       }`}
     >
@@ -569,13 +564,14 @@ export const SidePanel: React.FC<SidePanelProps> = ({
           compactLandscape ? 'h-[44px]' : 'h-[42px]'
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-pixel text-[10px] uppercase text-[#c7bca8]">
-            Sala <strong className="text-[#e6b450]">{roomState.roomId}</strong>
+            {compactLandscape ? '' : `${t.room} `}
+            <strong className="text-[#e6b450]">{roomState.roomId}</strong>
           </span>
           {role === 'spectator' && (
             <span className="flex shrink-0 items-center gap-1 border border-[#60a5fa]/40 bg-[#1e3a5f]/40 px-1 py-0.5 font-pixel text-[8px] text-[#93c5fd]">
-              <Eye className="h-2.5 w-2.5" /> ESP
+              <Eye className="h-2.5 w-2.5" /> {t.spectatorShort}
             </span>
           )}
         </div>
@@ -584,7 +580,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({
           {roomState.spectatorCount > 0 && (
             <span
               className="tabular-nums flex items-center gap-1 text-[11px] text-[#a78bfa]"
-              title="Espectadores"
+              title={t.spectatorsTitle}
             >
               <Eye className="h-3 w-3" />
               {roomState.spectatorCount}
@@ -593,9 +589,10 @@ export const SidePanel: React.FC<SidePanelProps> = ({
 
           {compactLandscape ? (
             <>
+              <LanguageToggle compact />
               <button
                 type="button"
-                title="Copiar enlace de invitación"
+                title={t.copyLink}
                 onClick={onCopyInviteLink}
                 className="flex h-[38px] min-w-[40px] items-center justify-center border border-[#6b4730] bg-[#241c2c] px-2 text-[#f5c542] hover:border-[#e6b450]"
               >
@@ -607,7 +604,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({
               </button>
               <button
                 type="button"
-                title="Volver al Lobby"
+                title={t.backToLobby}
                 onClick={onNavigateLobby}
                 className="flex h-[38px] min-w-[40px] items-center justify-center border border-[#3a3047] bg-[#16121c] px-2 text-[#bfb3a4] hover:text-white"
               >
@@ -625,10 +622,10 @@ export const SidePanel: React.FC<SidePanelProps> = ({
               }`}
             >
               {roomState.status === 'playing'
-                ? 'En juego'
+                ? t.statusPlaying
                 : roomState.status === 'waiting'
-                  ? 'Esperando'
-                  : 'Finalizada'}
+                  ? t.statusWaiting
+                  : t.statusFinished}
             </span>
           )}
         </div>
@@ -660,11 +657,11 @@ export const SidePanel: React.FC<SidePanelProps> = ({
           className="h-full"
         />
 
-        {/* Floating Incoming Draw Offer Overlay (never pushes cards or board) */}
+        {/* Floating Incoming Draw Offer Overlay */}
         {incomingDrawOffer && (
           <div className="absolute inset-x-1.5 top-9 z-30 border-2 border-[#e6b450] bg-[#2a2118]/95 p-2.5 shadow-pixel-md backdrop-blur-[1px]">
             <p className="mb-2 text-center font-pixel text-[10px] text-[#f6d58e]">
-              Tu rival ofrece tablas
+              {t.opponentOffersDraw}
             </p>
             <div className="flex gap-2">
               <button
@@ -675,7 +672,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                 }}
                 className="flex min-h-[36px] flex-1 items-center justify-center gap-1 border border-[#4ade80] bg-[#193825] font-pixel text-[9px] text-[#86efac] hover:bg-[#224d33]"
               >
-                <Check className="h-3.5 w-3.5" /> Aceptar
+                <Check className="h-3.5 w-3.5" /> {t.accept}
               </button>
               <button
                 type="button"
@@ -685,7 +682,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                 }}
                 className="flex min-h-[36px] flex-1 items-center justify-center gap-1 border border-[#6e5d7a] bg-[#1d1824] font-pixel text-[9px] text-[#d4c8be] hover:bg-[#2b2435]"
               >
-                <X className="h-3.5 w-3.5" /> Rechazar
+                <X className="h-3.5 w-3.5" /> {t.decline}
               </button>
             </div>
           </div>

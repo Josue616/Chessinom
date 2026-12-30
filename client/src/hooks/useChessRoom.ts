@@ -30,16 +30,26 @@ function triggerMoveSfx(flags: {
   isCheck: boolean;
   isGameOver: boolean;
 }) {
+  const isHidden = typeof document !== 'undefined' && document.hidden;
+
   if (flags.isGameOver) {
-    if (flags.captured) soundManager.play('capture');
-    else soundManager.play('move');
-    setTimeout(() => soundManager.play('gameOver'), 110);
+    if (isHidden) {
+      soundManager.play('gameOver');
+    } else {
+      if (flags.captured) soundManager.play('capture');
+      else soundManager.play('move');
+      setTimeout(() => soundManager.play('gameOver'), 110);
+    }
     return;
   }
   if (flags.isCheck) {
-    if (flags.captured) soundManager.play('capture');
-    else soundManager.play('move');
-    setTimeout(() => soundManager.play('check'), 55);
+    if (isHidden) {
+      soundManager.play('check');
+    } else {
+      if (flags.captured) soundManager.play('capture');
+      else soundManager.play('move');
+      setTimeout(() => soundManager.play('check'), 55);
+    }
     return;
   }
   if (flags.isCastle) {
@@ -118,6 +128,11 @@ export function useChessRoom(activeRoomId: string | null, onNavigate: (path: str
     socket.on('room:state', (snapshot: RoomStateSnapshot) => {
       setJoining(false);
       setErrorMsg(null);
+
+      // Alert player with subtle wood tap when opponent joins the room (especially helpful if waiting in another tab)
+      if (prevStatusRef.current === 'waiting' && snapshot.status === 'playing') {
+        soundManager.play('move');
+      }
 
       // Play gameOver sound when game ends without a move (resignation, timeout, draw accepted)
       if (
@@ -252,9 +267,47 @@ export function useChessRoom(activeRoomId: string | null, onNavigate: (path: str
     );
   }, [activeRoomId, connected]);
 
-  // Smooth local clock interpolation synced against server anchor
+  // Re-sync room & clocks immediately when returning from a background tab or regaining network
   useEffect(() => {
-    if (!roomState || roomState.status !== 'playing' || roomState.clocks.initialMs === null) {
+    if (!activeRoomId) return;
+    const normalized = activeRoomId.trim().toUpperCase();
+
+    const syncNow = () => {
+      if (document.visibilityState === 'hidden') return;
+      const socket = socketRef.current;
+      if (!socket) return;
+
+      if (!socket.connected) {
+        socket.connect();
+        return;
+      }
+
+      let savedToken: string | undefined;
+      try {
+        savedToken = window.sessionStorage.getItem(getTokenKey(normalized)) ?? undefined;
+      } catch {
+        savedToken = undefined;
+      }
+
+      socket.emit('room:join', { roomId: normalized, playerToken: savedToken });
+    };
+
+    document.addEventListener('visibilitychange', syncNow);
+    window.addEventListener('online', syncNow);
+    return () => {
+      document.removeEventListener('visibilitychange', syncNow);
+      window.removeEventListener('online', syncNow);
+    };
+  }, [activeRoomId]);
+
+  // Smooth local clock interpolation synced against server anchor (starts ticking after opening move)
+  useEffect(() => {
+    if (
+      !roomState ||
+      roomState.status !== 'playing' ||
+      roomState.clocks.initialMs === null ||
+      roomState.history.length === 0
+    ) {
       return;
     }
 
@@ -276,7 +329,7 @@ export function useChessRoom(activeRoomId: string | null, onNavigate: (path: str
     }, 100);
 
     return () => window.clearInterval(interval);
-  }, [roomState?.status, roomState?.clocks.initialMs]);
+  }, [roomState?.status, roomState?.clocks.initialMs, roomState?.history.length]);
 
   const createRoom = useCallback(
     (preferredColor: PreferredColor, timeControl: number | null) => {

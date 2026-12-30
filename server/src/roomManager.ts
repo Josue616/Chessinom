@@ -210,7 +210,8 @@ export class RoomManager {
 
     if (room.status === 'waiting' && room.players.w && room.players.b) {
       room.status = 'playing';
-      room.lastTickAt = now;
+      // Do not tick clocks until White plays the opening move (prevents unfair timeouts while sharing links or switching tabs)
+      room.lastTickAt = null;
       startedNow = true;
     }
 
@@ -531,7 +532,7 @@ export class RoomManager {
         w: room.initialTimeMs,
         b: room.initialTimeMs,
       };
-      room.lastTickAt = now;
+      room.lastTickAt = null;
       room.drawOfferFrom = null;
       room.rematchVotes.clear();
       restarted = true;
@@ -552,7 +553,7 @@ export class RoomManager {
     const activeTimedRooms: Room[] = [];
 
     for (const room of this.rooms.values()) {
-      if (room.status === 'playing' && room.initialTimeMs !== null) {
+      if (room.status === 'playing' && room.initialTimeMs !== null && room.lastTickAt !== null) {
         const live = this.getLiveClocks(room, now);
         const turn = room.chess.turn();
         if (live[turn] !== null && live[turn]! <= 0) {
