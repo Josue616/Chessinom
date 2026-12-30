@@ -307,14 +307,14 @@ interface LanguageContextValue {
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 function getInitialLanguage(): Language {
-  if (typeof window === 'undefined') return 'es';
+  if (typeof window === 'undefined') return 'en';
   try {
     const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
     if (saved === 'en' || saved === 'es') return saved;
   } catch {
     // ignore storage error
   }
-  return 'es';
+  return 'en';
 }
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -401,17 +401,6 @@ export const LanguageToggle: React.FC<{ compact?: boolean }> = ({ compact = fals
     >
       <button
         type="button"
-        onClick={() => setLang('es')}
-        className={`min-h-[34px] px-2.5 font-pixel text-[10px] transition-colors ${
-          lang === 'es'
-            ? 'bg-[#e6b450] text-[#18141c]'
-            : 'text-[#a89d8e] hover:text-[#f3ebd8]'
-        }`}
-      >
-        ES
-      </button>
-      <button
-        type="button"
         onClick={() => setLang('en')}
         className={`min-h-[34px] px-2.5 font-pixel text-[10px] transition-colors ${
           lang === 'en'
@@ -420,6 +409,17 @@ export const LanguageToggle: React.FC<{ compact?: boolean }> = ({ compact = fals
         }`}
       >
         EN
+      </button>
+      <button
+        type="button"
+        onClick={() => setLang('es')}
+        className={`min-h-[34px] px-2.5 font-pixel text-[10px] transition-colors ${
+          lang === 'es'
+            ? 'bg-[#e6b450] text-[#18141c]'
+            : 'text-[#a89d8e] hover:text-[#f3ebd8]'
+        }`}
+      >
+        ES
       </button>
     </div>
   );
