@@ -28,6 +28,104 @@ import { MaterialSummary } from '../utils/material';
 import { soundManager } from '../utils/soundManager';
 import { PlayerStrip } from './PlayerStrip';
 
+function formatSanChunk(text: string): React.ReactNode {
+  const match = text.match(/^(.*?)([+#])?$/);
+  const body = (match?.[1] ?? text).replace(/x/g, '×');
+  const suffix = match?.[2] ?? '';
+
+  const parts = body.split('×');
+  return (
+    <>
+      {parts.length > 1 ? (
+        <>
+          <span>{parts[0]}</span>
+          <span className="text-[#f08c99]">×</span>
+          <span>{parts[1]}</span>
+        </>
+      ) : (
+        <span>{body}</span>
+      )}
+      {suffix && (
+        <span
+          className={
+            suffix === '#'
+              ? 'ml-0.5 font-bold text-[#ff6b6b]'
+              : 'ml-0.5 font-bold text-[#ffd978]'
+          }
+        >
+          {suffix}
+        </span>
+      )}
+    </>
+  );
+}
+
+const MoveNotation: React.FC<{ move: MoveRecord }> = ({ move }) => {
+  const pieceCode = `${move.color}${move.piece.toUpperCase()}`;
+  const isCastle = move.san.startsWith('O-O');
+  const isPromotion = Boolean(move.promotion) && move.san.includes('=');
+
+  if (isCastle) {
+    return (
+      <span className="inline-flex items-center gap-1.5 leading-none">
+        <img
+          src={`/sprites/${move.color}K.svg`}
+          alt=""
+          draggable={false}
+          className="pixelated h-4 w-auto shrink-0 object-contain"
+        />
+        <span className="truncate">{formatSanChunk(move.san)}</span>
+      </span>
+    );
+  }
+
+  if (isPromotion && move.promotion) {
+    const eqIdx = move.san.indexOf('=');
+    const beforeEq = move.san.slice(0, eqIdx);
+    const afterEq = move.san.slice(eqIdx + 2);
+    const promoCode = `${move.color}${move.promotion.toUpperCase()}`;
+
+    return (
+      <span className="inline-flex items-center gap-1 leading-none">
+        <img
+          src={`/sprites/${move.color}P.svg`}
+          alt=""
+          draggable={false}
+          className="pixelated h-4 w-auto shrink-0 object-contain opacity-90"
+        />
+        <span className="truncate">{formatSanChunk(beforeEq)}</span>
+        <span className="text-[#8f839e]">=</span>
+        <img
+          src={`/sprites/${promoCode}.svg`}
+          alt=""
+          draggable={false}
+          className="pixelated h-4 w-auto shrink-0 object-contain"
+        />
+        {afterEq && formatSanChunk(afterEq)}
+      </span>
+    );
+  }
+
+  // Strip English SAN piece prefix (R, N, B, Q, K) since the pixel sprite icon represents the piece
+  const textWithoutPiece = /^[NBRQK]/.test(move.san)
+    ? move.san.slice(1)
+    : move.san;
+
+  return (
+    <span className="inline-flex items-center gap-1.5 leading-none">
+      <img
+        src={`/sprites/${pieceCode}.svg`}
+        alt=""
+        draggable={false}
+        className={`pixelated h-4 w-auto shrink-0 object-contain ${
+          move.piece === 'p' ? 'opacity-85' : ''
+        }`}
+      />
+      <span className="truncate">{formatSanChunk(textWithoutPiece)}</span>
+    </span>
+  );
+};
+
 interface MoveHistoryPanelProps {
   history: MoveRecord[];
   currentPly: number;
@@ -156,28 +254,29 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
             {movePairs.map((pair) => (
               <div
                 key={pair.moveNumber}
-                className="grid grid-cols-[34px_1fr_1fr] items-center gap-1 py-0.5"
+                className="grid grid-cols-[30px_1fr_1fr] items-center gap-1 rounded-[2px] py-0.5 odd:bg-[#17131e]/55"
               >
-                <span className="tabular-nums pr-1 text-right text-[11px] text-[#6f647d]">
+                <span className="tabular-nums pr-1 text-right text-[10px] text-[#6f647d]">
                   {pair.moveNumber}.
                 </span>
 
                 {pair.white ? (
                   <button
                     type="button"
+                    title={pair.white.san}
                     onClick={() => {
                       soundManager.play('select');
                       onSelectPly(
                         pair.white!.ply === totalPlies ? null : pair.white!.ply
                       );
                     }}
-                    className={`truncate px-2 py-0.5 text-left transition-colors ${
+                    className={`flex min-w-0 items-center px-1.5 py-1 text-left transition-colors ${
                       currentPly === pair.white.ply
                         ? 'bg-[#e6b450]/25 font-bold text-[#ffd978] ring-1 ring-[#e6b450]/60'
                         : 'text-[#e8dfd1] hover:bg-[#2a2333]'
                     }`}
                   >
-                    {pair.white.san}
+                    <MoveNotation move={pair.white} />
                   </button>
                 ) : (
                   <span />
@@ -186,19 +285,20 @@ export const MoveHistoryPanel: React.FC<MoveHistoryPanelProps> = ({
                 {pair.black ? (
                   <button
                     type="button"
+                    title={pair.black.san}
                     onClick={() => {
                       soundManager.play('select');
                       onSelectPly(
                         pair.black!.ply === totalPlies ? null : pair.black!.ply
                       );
                     }}
-                    className={`truncate px-2 py-0.5 text-left transition-colors ${
+                    className={`flex min-w-0 items-center px-1.5 py-1 text-left transition-colors ${
                       currentPly === pair.black.ply
                         ? 'bg-[#e6b450]/25 font-bold text-[#ffd978] ring-1 ring-[#e6b450]/60'
                         : 'text-[#e8dfd1] hover:bg-[#2a2333]'
                     }`}
                   >
-                    {pair.black.san}
+                    <MoveNotation move={pair.black} />
                   </button>
                 ) : (
                   <span />

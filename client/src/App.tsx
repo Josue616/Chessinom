@@ -336,10 +336,10 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Stable Center 3D Board Arena Stage (never has overflow:hidden; never shifts on turn/status changes) */}
+          {/* Stable Center Board Arena (flat stacking context so overlays always sit above the 3D board) */}
           <div
             key="board-arena-stage"
-            className={`preserve-3d relative flex items-center justify-center ${
+            className={`relative isolate flex items-center justify-center ${
               isMobileLandscape
                 ? 'h-full min-w-0 flex-1 pt-3 pb-2'
                 : isPortrait
@@ -371,7 +371,7 @@ export const App: React.FC = () => {
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95 }}
                   transition={{ duration: 0.18 }}
-                  className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center px-3"
+                  className="pointer-events-none absolute inset-0 z-[60] flex items-center justify-center px-3"
                 >
                   <div className="pointer-events-auto w-full max-w-[330px] border-2 border-[#e6b450] bg-[#1e1826]/95 p-4 text-center shadow-pixel-lg backdrop-blur-[2px]">
                     <div className="flex items-center justify-center gap-2 font-pixel text-xs text-[#ffd978]">

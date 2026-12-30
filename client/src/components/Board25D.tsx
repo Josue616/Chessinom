@@ -276,6 +276,15 @@ export const Board25D: React.FC<Board25DProps> = ({
     setSelectedSquare(null);
   }, [fen, isViewingPast, canInteract, cancelActiveDrag]);
 
+  // Close a pending promotion picker if the position changes or we can no longer move
+  // (e.g. flag fall / resignation while the picker is open)
+  useEffect(() => {
+    setPendingPromotion(null);
+  }, [fen, isViewingPast]);
+  useEffect(() => {
+    if (!canInteract && !isFlipping) setPendingPromotion(null);
+  }, [canInteract, isFlipping]);
+
   // Cleanup cursor on unmount
   useEffect(() => {
     return () => {
@@ -469,12 +478,15 @@ export const Board25D: React.FC<Board25DProps> = ({
       }
 
       // Priority 2: Check if cursor points directly onto the visible 2.5D standee body/head
-      // of any friendly playable piece (sorted front-most first by screen bottom coordinate).
+      // of any friendly playable piece OR of an enemy piece that is a legal capture target
+      // (sorted front-most first by screen bottom coordinate).
       let bestFriendlySquare: string | null = null;
       let bestBottomY = -Infinity;
 
       for (const [sq, piece] of piecesBySquare.entries()) {
-        if (piece.color !== role) continue;
+        const isFriendly = piece.color === role;
+        const isCaptureTarget = Boolean(selectedSquare) && legalTargets.has(sq);
+        if (!isFriendly && !isCaptureTarget) continue;
         const imgEl = pieceImgsRef.current.get(sq);
         if (!imgEl) continue;
 
@@ -523,6 +535,27 @@ export const Board25D: React.FC<Board25DProps> = ({
     },
     [onMove]
   );
+
+  // Stable promotion handlers reading the latest pending move from a ref
+  const pendingPromotionRef = useRef(pendingPromotion);
+  pendingPromotionRef.current = pendingPromotion;
+
+  const handlePromotionSelect = useCallback(
+    (promotionPiece: PromotionPiece) => {
+      const pending = pendingPromotionRef.current;
+      setPendingPromotion(null);
+      if (!pending) return;
+      if (pending.pieceUid) {
+        droppedUidsRef.current.add(pending.pieceUid);
+      }
+      onMove(pending.from, pending.to, promotionPiece);
+    },
+    [onMove]
+  );
+
+  const handlePromotionCancel = useCallback(() => {
+    setPendingPromotion(null);
+  }, []);
 
   const handlersRef = useRef({
     getFloorSquareAtPoint,
@@ -714,7 +747,7 @@ export const Board25D: React.FC<Board25DProps> = ({
 
   return (
     <div
-      className={`preserve-3d relative flex flex-col items-center justify-center select-none ${boardSizeClassName}`}
+      className={`relative isolate z-0 flex flex-col items-center justify-center select-none ${boardSizeClassName}`}
     >
       {/* Flat 2D Viewport-Plane Hit-Capture Surface (covers board + overhanging rank-8 crowns) */}
       <div
@@ -930,8 +963,11 @@ export const Board25D: React.FC<Board25DProps> = ({
                   ))}
                 </div>
 
-                {/* Recessed inner bezel around the 8x8 playing surface */}
-                <div className="preserve-3d pointer-events-none relative border-[3px] border-[#26150b] bg-[#26150b]">
+                {/* Recessed inner bezel around the 8x8 playing surface (raised +1px above wood slab to prevent Firefox 3D coplanar Z-fighting) */}
+                <div
+                  style={{ transform: 'translateZ(1px)' }}
+                  className="preserve-3d pointer-events-none relative border-[3px] border-[#26150b] bg-[#26150b]"
+                >
                   {/* Fixed Canonical 8x8 Grid (a8..h1) + 4 Corner Homography Anchors */}
                   <div className="preserve-3d pointer-events-none relative grid grid-cols-8 overflow-visible">
                     <span
@@ -1184,16 +1220,8 @@ export const Board25D: React.FC<Board25DProps> = ({
       <PromotionModal
         isOpen={pendingPromotion !== null}
         color={role === 'b' ? 'b' : 'w'}
-        onSelect={(promotionPiece) => {
-          if (pendingPromotion) {
-            if (pendingPromotion.pieceUid) {
-              droppedUidsRef.current.add(pendingPromotion.pieceUid);
-            }
-            onMove(pendingPromotion.from, pendingPromotion.to, promotionPiece);
-          }
-          setPendingPromotion(null);
-        }}
-        onCancel={() => setPendingPromotion(null)}
+        onSelect={handlePromotionSelect}
+        onCancel={handlePromotionCancel}
       />
     </div>
   );
